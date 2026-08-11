@@ -93,7 +93,7 @@ function App() {
                 darkMode ? 'text-white' : 'text-slate-900'
               }`}
             >
-              Control de envíos de Mensajes
+              Control de Envíos de Mensajes
             </h1>
 
             <p
@@ -116,7 +116,7 @@ function App() {
               }`}
             >
               <p className="text-sm font-medium text-blue-100">
-                Envíos encontrados
+                Envíos Encontrados
               </p>
               <p className="text-3xl font-bold mt-2">
                 {filteredSends.length}
