@@ -58,18 +58,18 @@ function Header({ darkMode, toggleDarkMode }: HeaderProps) {
             className={`text-sm font-medium transition-colors duration-300 ${
               darkMode ? 'text-white' : 'text-slate-800'
             }`}
-          >
-            Santiago Torres
-          </p>
+          ></p>
 
           <p
             className={`text-xs transition-colors duration-300 ${
               darkMode ? 'text-slate-400' : 'text-slate-500'
             }`}
-          >
-            Administrador
-          </p>
+            >
+              
+            </p>
         </div>
+
+            
 
         {/* Avatar animado */}
         <div className="relative group">
@@ -82,6 +82,8 @@ function Header({ darkMode, toggleDarkMode }: HeaderProps) {
                 : 'bg-blue-400'
             }`}
           />
+          
+
 
           {/* Avatar */}
           <div
@@ -91,7 +93,7 @@ function Header({ darkMode, toggleDarkMode }: HeaderProps) {
                 : 'bg-blue-600 shadow-md'
             }`}
           >
-            ST
+            AU
           </div>
 
         </div>

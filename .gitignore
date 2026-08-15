@@ -12,6 +12,15 @@ dist
 dist-ssr
 *.local
 
+# Variables de entorno: nunca se suben, pueden traer credenciales
+.env
+.env.*
+!.env.example
+
+# Horas de fin de los envíos, sellada cada una al ver salir su último mensaje.
+# Es un dato de esta máquina, no del repositorio.
+server/.bulk-send-times.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
