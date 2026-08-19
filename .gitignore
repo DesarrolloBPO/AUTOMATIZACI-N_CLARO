@@ -21,6 +21,10 @@ dist-ssr
 # Es un dato de esta máquina, no del repositorio.
 server/.bulk-send-times.json
 
+# Sesión de Inalambria, renovada sola a partir de la que se copió al .env.
+# Es una credencial de esta máquina: nunca se sube.
+server/.inalambria-session.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

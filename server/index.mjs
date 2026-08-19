@@ -8,6 +8,12 @@ import {
   uploadBesideItem,
 } from './graph.mjs'
 import {
+  checkInalambriaConfig,
+  getSmsSendDetail,
+  listSmsSends,
+} from './inalambria.mjs'
+import { checkOcmConfig, getLoadRecords, listLoads } from './ocm.mjs'
+import {
   checkRealbotConfig,
   getBulkSend,
   listBulkSends,
@@ -121,6 +127,58 @@ async function handleFlatBase(response, { force }) {
   sendJson(response, 200, { ...payload, fromCache: false })
 }
 
+/** Las cargas de OCM cambian poco: se guardan como las carpetas */
+let ocmCache = { at: 0, payload: null }
+
+async function handleOcmLoads(response, { force }) {
+  if (!force && ocmCache.payload && Date.now() - ocmCache.at < CACHE_MS) {
+    return sendJson(response, 200, { ...ocmCache.payload, fromCache: true })
+  }
+
+  const payload = { loads: await listLoads(), syncedAt: new Date().toISOString() }
+
+  ocmCache = { at: Date.now(), payload }
+
+  sendJson(response, 200, { ...payload, fromCache: false })
+}
+
+/**
+ * Los registros de una carga, ya en filas.
+ *
+ * Se entregan como una hoja —encabezados y filas— y no como la lista de objetos
+ * que devuelve OCM, para que Tipificaciones los trate igual que a un Excel
+ * cargado desde el equipo.
+ */
+async function handleOcmRecords(response, idload, skill) {
+  if (!skill) {
+    return sendJson(response, 400, {
+      error: 'Falta el skill de la carga: la consulta de OCM lo necesita.',
+    })
+  }
+
+  const records = await getLoadRecords(idload, skill)
+
+  // Las columnas salen de recorrer todos los registros y no solo del primero:
+  // OCM omite las que van en null, así que un registro puede traer menos
+  const headers = []
+  const seen = new Set()
+
+  for (const record of records) {
+    for (const key of Object.keys(record)) {
+      if (seen.has(key)) continue
+
+      seen.add(key)
+      headers.push(key)
+    }
+  }
+
+  sendJson(response, 200, {
+    headers,
+    rows: records.map((record) => headers.map((key) => record[key] ?? null)),
+    syncedAt: new Date().toISOString(),
+  })
+}
+
 async function handleFileContent(response, itemId) {
   const file = await downloadFile(itemId)
 
@@ -203,7 +261,53 @@ const server = createServer(async (request, response) => {
         // RealBot es opcional: sin token la app funciona, solo que la hora
         // de los envíos de WhatsApp queda en la del marcado
         realbot: { missing: checkRealbotConfig() },
+        // OCM también: sin token Tipificaciones sigue aceptando archivos del
+        // equipo, solo que no muestra las cargas del marcador
+        ocm: { missing: checkOcmConfig() },
+        // Y Inalambria: sin llave los SMS quedan con la hora del marcado
+        inalambria: { missing: checkInalambriaConfig() },
       })
+    }
+
+    if (url.pathname === '/api/inalambria/sends') {
+      return sendJson(response, 200, {
+        sends: await listSmsSends({
+          date: url.searchParams.get('date') ?? undefined,
+        }),
+        syncedAt: new Date().toISOString(),
+      })
+    }
+
+    const smsDetailMatch = url.pathname.match(
+      /^\/api\/inalambria\/sends\/([^/]+)$/,
+    )
+
+    // El detalle trae los números a los que salió la base: con eso se sabe qué
+    // archivo de SharePoint fue, sin depender de que las cantidades cuadren
+    if (smsDetailMatch) {
+      return sendJson(
+        response,
+        200,
+        await getSmsSendDetail(decodeURIComponent(smsDetailMatch[1])),
+      )
+    }
+
+    if (url.pathname === '/api/ocm/loads') {
+      return await handleOcmLoads(response, {
+        force: url.searchParams.get('force') === '1',
+      })
+    }
+
+    const ocmRecordsMatch = url.pathname.match(
+      /^\/api\/ocm\/loads\/([^/]+)\/records$/,
+    )
+
+    if (ocmRecordsMatch) {
+      return await handleOcmRecords(
+        response,
+        decodeURIComponent(ocmRecordsMatch[1]),
+        url.searchParams.get('skill'),
+      )
     }
 
     if (url.pathname === '/api/realbot/bulk-sends') {

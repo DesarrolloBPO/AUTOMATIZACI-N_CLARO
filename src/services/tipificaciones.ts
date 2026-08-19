@@ -128,6 +128,15 @@ export const VALUE_HEADERS = [
   ['SUSCRIPTOR'],
 ]
 
+/**
+ * Cómo llama Excel a la celda vacía en el filtro de la dinámica.
+ *
+ * Aparece en dos formas y las dos hay que sacarlas cuando el canal solo acepta
+ * mayúsculas: la celda de verdad vacía, y el texto literal «(en blanco)» que
+ * queda cuando alguien copió y pegó una dinámica anterior.
+ */
+export const BLANK_LABEL = '(en blanco)'
+
 /** Si el texto trae alguna letra en minúscula */
 export function hasLowercase(value: unknown) {
   return value == null ? false : /\p{Ll}/u.test(String(value))
@@ -148,13 +157,33 @@ export interface ChannelRules {
    * En Voice el reporte mezcla las tipificaciones oficiales, que van todas en
    * mayúsculas, con textos sueltos en minúscula que no son tipificaciones. Es
    * el filtro que hoy se pone a mano sobre la dinámica.
+   *
+   * Se lleva por delante también **lo vacío y el «(en blanco)»**: una llamada
+   * sin tipificar no la cerró ningún agente, así que no es una tipificación
+   * más. Queda solo lo que está en mayúsculas.
    */
   onlyUppercase: boolean
   /**
-   * Valor que marca «pasó agente». Con null, pasar agente es lo mismo que ser
-   * interesado: haber quedado tipificado con algo del catálogo.
+   * Valor que marca «pasó agente».
+   *
+   * Con null pasa agente **todo lo que quedó tipificado**, esté o no en el
+   * catálogo. En Voice eso es todo lo que viene en mayúsculas: esa
+   * tipificación la escribe el asesor al cerrar la llamada, así que la fila
+   * pasó por un agente aunque no sea de las que interesan.
    */
   agentValue: string | null
+  /**
+   * Valores que por sí solos hacen interesada a una fila, además de los del
+   * catálogo.
+   *
+   * En Voice el interesado es el duplicado contra el catálogo: el asesor cerró
+   * el registro con una tipificación de la lista. En Blaster no hay
+   * tipificación —el reporte trae el desenlace de la llamada: «No Contesta»,
+   * «Ocupado», «Normal Clearing»—, y el interesado es el que la marcadora
+   * derivó a un skill, que sale como **FUNC_SKILL**. Sin esto, en Blaster el
+   * catálogo no encaja con nada y no se marca ninguna fila.
+   */
+  interesadoValues: string[]
   /** Qué se explica en pantalla sobre este canal */
   hint: string
 }
@@ -166,10 +195,14 @@ export const CHANNELS: ChannelRules[] = [
     headers: ['ENDRESULTDESC', 'ENDESULTDESC', 'TIPIFICACION', 'RESULTADO'],
     onlyUppercase: true,
     agentValue: null,
+    interesadoValues: [],
     hint:
-      'Las tipificaciones salen de «endresultdesc». Solo cuentan las que van ' +
+      'Las tipificaciones salen de «endresultdesc». Los interesados son los ' +
+      'duplicados contra el catálogo, y van en rojo. Solo cuentan las que van ' +
       'en mayúsculas: las que traen minúsculas quedan fuera de la dinámica, ' +
-      'igual que el filtro que se pone a mano.',
+      'igual que el filtro que se pone a mano, junto con las vacías y las de ' +
+      '«(en blanco)». Y todas las de mayúsculas cuentan como que pasaron ' +
+      'agente, sean o no del catálogo.',
   },
   {
     id: 'blaster',
@@ -177,9 +210,11 @@ export const CHANNELS: ChannelRules[] = [
     headers: ['FUNCSKILL', 'ENDRESULTDESC', 'ENDESULTDESC'],
     onlyUppercase: false,
     agentValue: 'NORMAL CLEARING',
+    interesadoValues: ['FUNC_SKILL'],
     hint:
-      'Los interesados salen de «func_skill», y los que pasaron agente son ' +
-      'los de «normal clearing».',
+      'Los interesados son los de «FUNC_SKILL» —los que la marcadora derivó ' +
+      'a un skill—, y van en rojo. Los que pasaron agente son los de «normal ' +
+      'clearing».',
   },
 ]
 

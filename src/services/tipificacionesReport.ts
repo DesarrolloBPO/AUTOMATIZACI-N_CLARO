@@ -17,6 +17,7 @@
  */
 
 import {
+  BLANK_LABEL,
   buildSummary,
   columnName,
   findTipificacionColumn,
@@ -58,11 +59,21 @@ export interface Report {
 
   /** Filas de todos los archivos juntos */
   registros: number
-  /** Filas cuya tipificación está en el catálogo: los interesados */
+  /**
+   * Los interesados, que son los que van en rojo: en Voice las filas
+   * duplicadas contra el catálogo, en Blaster las de «FUNC_SKILL».
+   */
   interesados: number
   /**
-   * Filas que pasaron por un agente. En Voice son los mismos interesados; en
-   * Blaster, las de «normal clearing».
+   * Filas que pasaron por un agente.
+   *
+   * En Voice son **todas las que vienen en mayúsculas**: la tipificación en
+   * mayúsculas es la que escribe el asesor al cerrar la llamada, esté o no en
+   * el catálogo de interesados. Lo que trae minúsculas no lo escribió un
+   * agente y ya quedó descartado antes de llegar aquí.
+   *
+   * En Blaster son solo las de «normal clearing», que es el desenlace que
+   * reporta la marcadora cuando la llamada sí llegó a un asesor.
    */
   pasaronAgente: number
   /** Filas tipificadas con algo que el catálogo no lista */
@@ -71,16 +82,25 @@ export interface Report {
   sinTipificar: number
   /** De esas, las que sí traen valor: es lo que cuenta la dinámica */
   sinTipificarCount: number
-  /** Filas descartadas por traer minúsculas, cuando el canal lo pide */
+  /**
+   * Filas que el canal deja fuera por no ser tipificaciones: las que traen
+   * minúsculas, las vacías y las de «(en blanco)». Solo en los canales que
+   * piden mayúsculas, o sea Voice.
+   */
   descartadas: number
   /**
    * Los valores que quedan desmarcados en el filtro de la dinámica: los que
-   * traen minúsculas. Van tal cual aparecen en la celda, que es como Excel los
-   * lista en el desplegable.
+   * traen minúsculas y el «(en blanco)». Van tal cual aparecen en la celda,
+   * que es como Excel los lista en el desplegable; el vacío va como cadena
+   * vacía, que es la forma en que la dinámica nombra ese elemento.
    */
   ocultas: Set<string>
-  /** Las claves del catálogo, para saber qué filas de la dinámica van en rojo */
-  catalogKeys: Set<string>
+  /**
+   * Las claves que hacen interesada a una fila, para saber qué va en rojo: las
+   * del catálogo y, si el canal las tiene, las suyas propias («FUNC_SKILL» en
+   * Blaster).
+   */
+  interesadosKeys: Set<string>
   /** El total de la dinámica, incluyendo las filas sin tipificar */
   cantidad: number
 }
@@ -114,7 +134,14 @@ export function buildReport(
 
   const valueColumn = choice.value ?? findValueColumn(sheet.headers)
 
-  const known = new Set(catalog.map((entry) => entry.key))
+  // Interesado es lo que coincide con el catálogo y, además, lo que el canal
+  // marque por sí solo: en Blaster el reporte no trae tipificaciones sino el
+  // desenlace de la llamada, y el interesado es el «FUNC_SKILL»
+  const known = new Set([
+    ...catalog.map((entry) => entry.key),
+    ...rules.interesadoValues.map(normalize),
+  ])
+
   const agentKey = rules.agentValue ? normalize(rules.agentValue) : null
 
   const interesadasRows = new Set<number>()
@@ -136,12 +163,24 @@ export function buildReport(
     // Sin columna de valor se cuenta la fila, que es lo único que hay
     const value = valueColumn < 0 ? 1 : row[valueColumn]
 
-    // El filtro de mayúsculas va antes que todo: lo que trae minúsculas no
-    // es una tipificación y no entra ni a las cuentas ni a la dinámica
-    if (rules.onlyUppercase && key && hasLowercase(tipificacion)) {
-      descartadas += 1
-      ocultas.add(String(tipificacion))
-      return
+    // El filtro de mayúsculas va antes que todo. En Voice la tipificación la
+    // escribe el asesor al cerrar la llamada y siempre viene en mayúsculas,
+    // así que lo demás no es una tipificación y no entra ni a las cuentas ni
+    // a la dinámica: ni lo que trae minúsculas, ni lo vacío —una llamada sin
+    // tipificar no la cerró nadie—, ni el «(en blanco)» que queda pegado de
+    // una dinámica anterior. Todo eso sigue en la hoja de registros
+    if (rules.onlyUppercase) {
+      const vacia = !key
+      const enBlanco = key === normalize(BLANK_LABEL)
+
+      if (vacia || enBlanco || hasLowercase(tipificacion)) {
+        descartadas += 1
+        // El vacío no tiene texto que desmarcar en el filtro: se señala con la
+        // cadena vacía, que es como lo entiende la dinámica
+        ocultas.add(vacia ? '' : String(tipificacion))
+
+        return
+      }
     }
 
     entries.push({ tipificacion, value })
@@ -154,7 +193,11 @@ export function buildReport(
       return
     }
 
-    if (agentKey ? key === agentKey : known.has(key)) pasaronAgente += 1
+    // Con un valor propio manda ese; si no, pasó agente todo lo que quedó
+    // tipificado. En Voice eso es todo lo que sobrevivió al filtro de
+    // mayúsculas, coincida o no con el catálogo: el catálogo dice quién es
+    // interesado, no quién habló con un agente
+    if (!agentKey || key === agentKey) pasaronAgente += 1
 
     if (known.has(key)) {
       interesados += 1
@@ -184,7 +227,7 @@ export function buildReport(
     sinTipificarCount,
     descartadas,
     ocultas,
-    catalogKeys: known,
+    interesadosKeys: known,
     cantidad:
       summary.reduce((sum, row) => sum + row.count, 0) + sinTipificarCount,
   }
@@ -243,11 +286,13 @@ function resumenSheet(
       ]
 
   // Las filas de interesados van en rojo dentro de la dinámica: en Voice las
-  // que coinciden con el tipificador, en Blaster los func_skill del catálogo
+  // que están duplicadas contra el catálogo, en Blaster las de «FUNC_SKILL».
+  // Marca la fila entera, así que la etiqueta y su número quedan los dos en
+  // rojo, que es como se pide.
   const redRows = new Set<number>()
 
   for (const row of body) {
-    if (report.catalogKeys.has(normalize(row.label))) redRows.add(rows.length)
+    if (report.interesadosKeys.has(normalize(row.label))) redRows.add(rows.length)
 
     rows.push([row.label, row.count])
   }
@@ -268,9 +313,9 @@ function resumenSheet(
 }
 
 /**
- * Los textos que van en rojo dentro de la dinámica: los que coinciden con el
- * catálogo. Se devuelven tal cual aparecen en las celdas, que es como la
- * dinámica los nombra.
+ * Los textos que van en rojo dentro de la dinámica: los de los interesados. Se
+ * devuelven tal cual aparecen en las celdas, que es como la dinámica los
+ * nombra.
  */
 function interesadasLabels(report: Report) {
   const labels = new Set<string>()
@@ -280,7 +325,7 @@ function interesadasLabels(report: Report) {
   for (const row of report.sheet.rows) {
     const value = row[report.tipColumn]
 
-    if (value != null && report.catalogKeys.has(normalize(value))) {
+    if (value != null && report.interesadosKeys.has(normalize(value))) {
       labels.add(String(value))
     }
   }

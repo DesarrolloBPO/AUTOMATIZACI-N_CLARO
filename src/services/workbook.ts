@@ -29,16 +29,65 @@ export interface SheetData {
  * Se usa cellDates para que las fechas vuelvan a escribirse como fechas y no
  * como el número de serie de Excel.
  */
+/**
+ * Una fila cuenta como vacía si ninguna de sus celdas trae algo escrito.
+ *
+ * No basta con que las celdas no sean null: hay archivos que traen filas «en
+ * blanco» que en realidad tienen un espacio o una celda con formato pero sin
+ * dato. Esas no son registros, así que se miran ya sin espacios.
+ */
+function isBlankRow(row: unknown[]) {
+  return row.every((value) => value == null || String(value).trim() === '')
+}
+
+/**
+ * Elige la hoja de datos de un libro con varias hojas.
+ *
+ * Las bases de la operación traen a veces dos hojas: una llamada **`base`** con
+ * los registros reales, y una `Hoja1` —a menudo **oculta**— con un volcado más
+ * grande y viejo. Excel abre en la hoja `base`, pero leer «la primera hoja» caía
+ * en `Hoja1` y hacía que el archivo pareciera tener muchos más registros de los
+ * que tiene (16.926 en vez de 3.126, por ejemplo).
+ *
+ * El orden de preferencia es:
+ *  1. una hoja llamada `base` (que es como la nombra la operación),
+ *  2. si no hay, la primera hoja **visible** con datos —así se saltan las hojas
+ *     ocultas de apoyo—,
+ *  3. y como último recurso, la primera hoja.
+ *
+ * Los archivos de un solo canal (`VOICE` + `Resumen`, etc.) no tienen hoja
+ * `base`, así que caen en el punto 2 y siguen leyéndose igual que antes.
+ */
+function pickDataSheet(book: XLSXType.WorkBook): string {
+  const names = book.SheetNames
+  const meta = book.Workbook?.Sheets ?? []
+
+  const hasData = (name: string) => Boolean(book.Sheets[name]?.['!ref'])
+
+  const base = names.find(
+    (name) => String(name).trim().toLowerCase() === 'base' && hasData(name),
+  )
+
+  if (base) return base
+
+  // 0 = visible; 1 = oculta; 2 = muy oculta. Sin metadato se toma como visible
+  const firstVisible = names.find(
+    (name, index) => !meta[index]?.Hidden && hasData(name),
+  )
+
+  return firstVisible ?? names[0]
+}
+
 export async function parseWorkbook(buffer: ArrayBuffer): Promise<SheetData> {
   const XLSX = await getXlsx()
 
   const book = XLSX.read(buffer, { type: 'array', cellDates: true })
 
-  const sheetName = book.SheetNames[0]
-
-  if (!sheetName) {
+  if (book.SheetNames.length === 0) {
     throw new Error('El archivo no tiene hojas.')
   }
+
+  const sheetName = pickDataSheet(book)
 
   const sheet = book.Sheets[sheetName]
 
@@ -51,12 +100,93 @@ export async function parseWorkbook(buffer: ArrayBuffer): Promise<SheetData> {
 
   const [headers = [], ...rows] = matrix
 
-  return { sheetName, headers, rows }
+  // Se recortan las filas vacías del final: algunos archivos arrastran filas con
+  // formato pero sin datos —a veces con un espacio suelto—, que `blankrows` no
+  // quita porque para él no están del todo vacías. Contarlas hacía que el
+  // archivo pareciera tener más registros de los que tiene. Solo se recorta el
+  // final: un hueco en medio se respeta, para no descuadrar el archivo.
+  let end = rows.length
+
+  while (end > 0 && isBlankRow(rows[end - 1])) end -= 1
+
+  return { sheetName, headers, rows: rows.slice(0, end) }
 }
 
 /** Número de filas de datos, que es la cantidad de registros del envío */
 export async function countRows(buffer: ArrayBuffer): Promise<number> {
   return (await parseWorkbook(buffer)).rows.length
+}
+
+/**
+ * Un número de celular colombiano, o null si el valor no lo es.
+ *
+ * Los archivos traen el número de mil formas: `3001234567`, `573001234567`,
+ * `+57 300 123 4567`, y a veces como número de Excel —que llega sin ceros y en
+ * notación científica si el archivo venia mal armado—. Todo eso se reduce a los
+ * diez dígitos que empiezan por 3, que es como los devuelve Inalambria.
+ */
+export function normalizePhone(value: unknown): string | null {
+  const digits = String(value ?? '').replace(/\D/g, '')
+
+  const local = digits.length > 10 && digits.startsWith('57')
+    ? digits.slice(-10)
+    : digits
+
+  return local.length === 10 && local.startsWith('3') ? local : null
+}
+
+/** Encabezados con los que la operación nombra la columna del celular */
+const COLUMNA_TELEFONO =
+  /(celular|telefono|teléfono|movil|móvil|numero|número|msisdn|phone|contacto)/i
+
+/**
+ * Los celulares de una base, para saber qué archivo salió en qué envío.
+ *
+ * Se busca primero la columna cuyo encabezado suene a teléfono; si el archivo
+ * no tiene encabezados útiles —pasa—, se toma la columna que **más** celulares
+ * válidos tenga, que en una base de envíos siempre es la del destinatario.
+ *
+ * Devuelve solo los que son celulares de verdad: así una columna de cédulas o
+ * de valores no se cuela y ensucia el cruce.
+ */
+export function readPhones(data: SheetData): string[] {
+  const columnas = Math.max(
+    data.headers.length,
+    ...data.rows.map((row) => row.length),
+    0,
+  )
+
+  const porEncabezado = data.headers.findIndex((header) =>
+    COLUMNA_TELEFONO.test(String(header ?? '')),
+  )
+
+  const validos = (index: number) =>
+    data.rows
+      .map((row) => normalizePhone(row[index]))
+      .filter((phone): phone is string => phone !== null)
+
+  if (porEncabezado >= 0) {
+    const phones = validos(porEncabezado)
+
+    // Un encabezado que promete teléfonos pero no los trae no sirve: se sigue
+    // buscando por contenido en vez de devolver una lista vacía
+    if (phones.length > 0) return phones
+  }
+
+  let mejor: string[] = []
+
+  for (let index = 0; index < columnas; index += 1) {
+    const phones = validos(index)
+
+    if (phones.length > mejor.length) mejor = phones
+  }
+
+  return mejor
+}
+
+/** Los celulares de un archivo ya bajado */
+export async function readPhonesOf(buffer: ArrayBuffer): Promise<string[]> {
+  return readPhones(await parseWorkbook(buffer))
 }
 
 /** Serializa filas como archivo xlsx, conservando el encabezado original */

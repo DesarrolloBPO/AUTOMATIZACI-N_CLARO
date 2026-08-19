@@ -3,10 +3,46 @@ type HeaderProps = {
   toggleDarkMode: () => void
 }
 
+/** Sol y luna para el interruptor de tema, sin depender de una librería de iconos */
+function SunIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+  )
+}
+
+function MoonIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </svg>
+  )
+}
+
 function Header({ darkMode, toggleDarkMode }: HeaderProps) {
   return (
     <header
-      className={`h-16 border-b flex items-center justify-between px-8 transition-all duration-300 ${
+      className={`h-16 border-b flex items-center justify-between px-8 transition-colors duration-300 ${
         darkMode
           ? 'border-slate-700 bg-[#111827]'
           : 'border-slate-200 bg-white'
@@ -31,74 +67,39 @@ function Header({ darkMode, toggleDarkMode }: HeaderProps) {
         </p>
       </div>
 
-      <div className="flex items-center gap-5">
-
-        {/* Botón modo oscuro */}
-        <button
-          onClick={toggleDarkMode}
-          className={`relative w-12 h-6 rounded-full transition-all duration-500 ease-in-out ${
-            darkMode ? 'bg-blue-700' : 'bg-blue-500'
+      {/* Interruptor de tema: sol a la izquierda, luna a la derecha, y el botón
+          deslizante encima del que está activo */}
+      <button
+        onClick={toggleDarkMode}
+        role="switch"
+        aria-checked={darkMode}
+        aria-label={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+        title={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+        className={`relative flex items-center gap-2 h-9 w-[72px] rounded-full px-2 transition-colors duration-300 ${
+          darkMode ? 'bg-slate-800' : 'bg-slate-200'
+        }`}
+      >
+        {/* Botón que se desliza */}
+        <span
+          className={`absolute top-1 h-7 w-7 rounded-full bg-blue-600 shadow-md transition-all duration-300 ease-in-out ${
+            darkMode ? 'left-[38px]' : 'left-1'
           }`}
-          title={
-            darkMode
-              ? 'Cambiar a modo claro'
-              : 'Cambiar a modo oscuro'
-          }
-        >
-          <span
-            className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow-md transition-all duration-500 ease-in-out ${
-              darkMode ? 'left-7' : 'left-1'
-            }`}
-          />
-        </button>
+        />
 
-        {/* Usuario */}
-        <div className="text-right">
-          <p
-            className={`text-sm font-medium transition-colors duration-300 ${
-              darkMode ? 'text-white' : 'text-slate-800'
-            }`}
-          ></p>
+        {/* Sol: se resalta en modo claro */}
+        <SunIcon
+          className={`relative z-10 h-4 w-4 transition-colors duration-300 ${
+            darkMode ? 'text-slate-500' : 'text-white'
+          }`}
+        />
 
-          <p
-            className={`text-xs transition-colors duration-300 ${
-              darkMode ? 'text-slate-400' : 'text-slate-500'
-            }`}
-            >
-              
-            </p>
-        </div>
-
-            
-
-        {/* Avatar animado */}
-        <div className="relative group">
-
-          {/* Anillo exterior animado */}
-          <div
-            className={`absolute -inset-1 rounded-full opacity-0 group-hover:opacity-100 transition-all duration-500 ${
-              darkMode
-                ? 'bg-blue-500'
-                : 'bg-blue-400'
-            }`}
-          />
-          
-
-
-          {/* Avatar */}
-          <div
-            className={`relative w-9 h-9 rounded-full text-white flex items-center justify-center font-semibold cursor-pointer transition-all duration-500 ease-in-out group-hover:scale-110 group-hover:rotate-6 ${
-              darkMode
-                ? 'bg-blue-700 shadow-lg shadow-blue-900/40'
-                : 'bg-blue-600 shadow-md'
-            }`}
-          >
-            AU
-          </div>
-
-        </div>
-
-      </div>
+        {/* Luna: se resalta en modo oscuro */}
+        <MoonIcon
+          className={`relative z-10 ml-auto h-4 w-4 transition-colors duration-300 ${
+            darkMode ? 'text-white' : 'text-slate-400'
+          }`}
+        />
+      </button>
     </header>
   )
 }

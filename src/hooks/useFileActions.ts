@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react'
 import {
   countRows,
   parseWorkbook,
+  readPhonesOf,
   splitIntoParts,
   toCsvBlob,
   toXlsxBlob,
@@ -31,6 +32,8 @@ export interface FileActions {
   upload: UploadResult | null
   clearUpload: () => void
   countRowsOf: (send: SendRecord) => Promise<number | null>
+  /** Los celulares de la base, para saber qué envío de la plataforma fue */
+  phonesOf: (send: SendRecord) => Promise<string[] | null>
   downloadOriginal: (send: SendRecord) => Promise<void>
   downloadAs: (send: SendRecord, format: ExportFormat) => Promise<void>
   downloadBatches: (
@@ -98,6 +101,15 @@ export function useFileActions(
       if (!send.fileName) return null
 
       return run(send, async () => countRows(await getBuffer(send)))
+    },
+    [getBuffer, run],
+  )
+
+  const phonesOf = useCallback(
+    async (send: SendRecord) => {
+      if (!send.fileName) return null
+
+      return run(send, async () => readPhonesOf(await getBuffer(send)))
     },
     [getBuffer, run],
   )
@@ -216,6 +228,7 @@ export function useFileActions(
     upload,
     clearUpload,
     countRowsOf,
+    phonesOf,
     downloadOriginal,
     downloadAs,
     downloadBatches,

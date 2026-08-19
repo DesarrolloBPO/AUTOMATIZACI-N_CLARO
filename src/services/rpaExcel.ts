@@ -103,18 +103,32 @@ export interface RpaTemplate {
   headers: unknown[]
   /** Posición de la columna «RPA», o -1 si la plantilla no la trae */
   rpaColumn: number
+  /**
+   * Los bytes originales del .xlsx de la plantilla.
+   *
+   * Guardarlos es lo que permite que el resultado salga con el mismo formato
+   * —las rayas azul/blanco de la Tabla, los anchos, la fuente—: en vez de armar
+   * el archivo desde cero (que pierde los estilos), se parte de estos bytes y
+   * solo se les reemplazan las filas. Igual que el Excel de seguimiento.
+   */
+  buffer: ArrayBuffer
 }
 
 /** Plantilla que viene con la aplicación, la misma de la app de escritorio */
 export const DEFAULT_TEMPLATE_URL = '/plantilla/ejemploExcel.xlsx'
 
-/** Lee una hoja ya cargada como plantilla */
-export function toTemplate(name: string, data: SheetData): RpaTemplate {
+/** Lee una hoja ya cargada como plantilla, conservando sus bytes originales */
+export function toTemplate(
+  name: string,
+  data: SheetData,
+  buffer: ArrayBuffer,
+): RpaTemplate {
   return {
     name,
     sheetName: data.sheetName,
     headers: data.headers,
     rpaColumn: findRpaColumn(data.headers),
+    buffer,
   }
 }
 

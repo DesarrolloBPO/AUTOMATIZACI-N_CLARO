@@ -45,8 +45,10 @@ export interface PivotSpec {
   /**
    * Valores del campo de filas que quedan desmarcados en el filtro.
    *
-   * Es el filtro que en Voice se pone a mano para dejar fuera lo que viene en
-   * minúsculas: los valores siguen en la lista desplegable, pero sin marcar.
+   * Es el filtro que en Voice se pone a mano para dejar fuera lo que no es una
+   * tipificación: los valores siguen en la lista desplegable, pero sin marcar.
+   * El vacío —que Excel lista como «(en blanco)»— se nombra con la cadena
+   * vacía, que es lo único que lo distingue: no tiene texto propio.
    */
   hidden?: ReadonlySet<string>
   /**
@@ -288,11 +290,14 @@ function rowItemsOf(spec: PivotSpec, field: CacheField): PivotRowItem[] {
     return {
       index,
       label,
-      // Solo se desmarca si todas las formas de escribirlo hay que dejarlas
-      // fuera: Excel no puede filtrar una y dejar la otra
+      // El vacío es el único elemento sin texto —Excel lo muestra como
+      // «(en blanco)»—, así que se desmarca con la cadena vacía. El resto,
+      // solo si todas las formas de escribirlo hay que dejarlas fuera: Excel
+      // no puede filtrar una y dejar la otra
       hidden:
-        variants.length > 0 &&
-        variants.every((texto) => spec.hidden?.has(texto) ?? false),
+        variants.length === 0
+          ? value == null && (spec.hidden?.has('') ?? false)
+          : variants.every((texto) => spec.hidden?.has(texto) ?? false),
     }
   })
 }

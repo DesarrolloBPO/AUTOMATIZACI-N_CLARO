@@ -1,17 +1,30 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
+import OcmLoadPicker from './OcmLoadPicker'
+import { useOcmLoads } from '../hooks/useOcmLoads'
 import { useTipificaciones } from '../hooks/useTipificaciones'
 import type { LoadedFile } from '../hooks/useTipificaciones'
 import { CHANNELS, columnName, excelColumn } from '../services/tipificaciones'
 import type { ColumnMatch } from '../services/tipificaciones'
 import { buildReportWorkbook } from '../services/tipificacionesReport'
 import { safeFileName, saveBlob } from '../services/download'
+import {
+  addCorte,
+  CORTES_POR_DIA,
+  detectChannel,
+  readCortes,
+  removeCorte,
+  suggestName,
+} from '../services/tipificacionesName'
 
 interface TipificacionesProps {
   darkMode: boolean
 }
 
 const ACCEPT = '.xlsx,.xls,.csv,.txt'
+
+/** De dónde se sacan los archivos de gestión */
+type Origin = 'ocm' | 'local'
 
 /** Nombre con el que sale el documento si no se cambia */
 function defaultName() {
@@ -33,15 +46,64 @@ function defaultName() {
  */
 function Tipificaciones({ darkMode }: TipificacionesProps) {
   const tip = useTipificaciones()
+  const ocm = useOcmLoads()
 
+  const [origin, setOrigin] = useState<Origin>('ocm')
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const [name, setName] = useState(defaultName)
+  /** Escrito a mano; con null vale el nombre que se propone solo */
+  const [name, setName] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
+  /** Cuántas descargas van de cada corte, guardado en el navegador */
+  const [cortes, setCortes] = useState(readCortes)
+
   const report = tip.report
+
+  /**
+   * El nombre que se propone: canal, grupo, fecha de la base y el lote que va.
+   *
+   * Sale de lo que está cargado, así que cambia solo al agregar o quitar
+   * archivos. Lo que se escriba a mano manda sobre esto.
+   */
+  const sugerido = useMemo(
+    () => suggestName(tip.readable, cortes, tip.rules.label),
+    [tip.readable, cortes, tip.rules.label],
+  )
+
+  const nombreFinal = name ?? sugerido?.name ?? defaultName()
+
+  /** El canal que dice el nombre de la base; null si el nombre no lo dice */
+  const canalDetectado = tip.readable[0]
+    ? detectChannel(tip.readable[0].name)
+    : null
+
+  /** Cambia al agregar o quitar archivos, y solo entonces */
+  const cargados = tip.readable.map((file) => file.key).join('|')
+
+  const canalAplicado = useRef<string | null>(null)
+
+  // Sueltos, para que el efecto no dependa del objeto entero del hook
+  const canalActual = tip.rules.id
+  const { setChannel } = tip
+
+  /**
+   * Pone el canal que le toca a lo que se cargó.
+   *
+   * Una base de Blaster se compara con las reglas de Blaster y una de Voice con
+   * las de Voice; elegirlo a mano era un paso más y un error posible. Solo se
+   * hace al cambiar los archivos: si después alguien mueve el selector, manda
+   * lo que eligió.
+   */
+  useEffect(() => {
+    if (!canalDetectado || canalAplicado.current === cargados) return
+
+    canalAplicado.current = cargados
+
+    if (canalDetectado !== canalActual) setChannel(canalDetectado)
+  }, [canalDetectado, cargados, canalActual, setChannel])
 
   /** Las columnas del conjunto, con las candidatas del catálogo primero */
   const candidates = useMemo(
@@ -58,8 +120,13 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
     try {
       saveBlob(
         await buildReportWorkbook(report),
-        `${safeFileName(name.trim() || defaultName())}.xlsx`,
+        `${safeFileName(nombreFinal.trim() || defaultName())}.xlsx`,
       )
+
+      // El corte queda entregado: el siguiente documento propone el lote
+      // siguiente. Si la descarga fue una prueba y el archivo se borra, está
+      // el «Deshacer» de al lado para volver atrás
+      if (sugerido) setCortes((previous) => addCorte(previous, sugerido.key))
     } catch (cause) {
       setSaveError(
         cause instanceof Error
@@ -111,7 +178,15 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
         ))}
       </div>
 
-      <p className="text-sm text-slate-500 -mt-3">{tip.rules.hint}</p>
+      <p className="text-sm text-slate-500 -mt-3">
+        {canalDetectado === tip.rules.id && tip.readable[0] && (
+          <span className="font-medium text-slate-600">
+            Elegido por el nombre de la base ({tip.readable[0].name}).{' '}
+          </span>
+        )}
+
+        {tip.rules.hint}
+      </p>
 
       {/* Catálogo */}
       <div className="bg-white border border-slate-200 rounded-xl px-5 py-4">
@@ -148,8 +223,8 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
             </h2>
 
             <p className="text-sm text-slate-500 mt-1">
-              Agrega los que hagan falta: los lotes de una misma base se juntan
-              y cuentan como un solo conjunto de registros.
+              Agrega los que hagan falta —de OCM o del equipo—: los lotes de una
+              misma base se juntan y cuentan como un solo conjunto de registros.
             </p>
           </div>
 
@@ -163,33 +238,67 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
           )}
         </div>
 
-        <div className="p-5 space-y-4">
-          <div
-            onDragOver={(event) => {
-              event.preventDefault()
-              setDragging(true)
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => {
-              event.preventDefault()
-              setDragging(false)
-              void tip.add(event.dataTransfer.files)
-            }}
-            onClick={() => inputRef.current?.click()}
-            className={`border-2 border-dashed rounded-lg px-4 py-10 text-center cursor-pointer transition-colors ${
-              dragging
-                ? 'border-blue-500 bg-blue-50'
-                : 'border-slate-300 hover:border-slate-400 hover:bg-slate-50'
+        {/* De dónde salen: del marcador o del equipo. Se pueden mezclar */}
+        <div className="flex items-center gap-1 px-5 border-b border-slate-200">
+          <button
+            onClick={() => setOrigin('ocm')}
+            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              origin === 'ocm'
+                ? 'border-blue-700 text-blue-700'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
             }`}
           >
-            <p className="text-sm font-medium text-slate-700">
-              {tip.busy ? 'Leyendo los archivos…' : 'Arrastra aquí los Excel'}
-            </p>
+            Cargas de OCM
+          </button>
 
-            <p className="text-xs text-slate-500 mt-1">
-              o haz clic para buscarlos · .xlsx, .xls, .csv, .txt
-            </p>
-          </div>
+          <button
+            onClick={() => setOrigin('local')}
+            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              origin === 'local'
+                ? 'border-blue-700 text-blue-700'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            Mi equipo
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {origin === 'ocm' ? (
+            <OcmLoadPicker
+              ocm={ocm}
+              chosen={tip.ocmChosen}
+              onAdd={(loads) => void tip.addFromOcm(loads)}
+              busy={tip.busy}
+            />
+          ) : (
+            <div
+              onDragOver={(event) => {
+                event.preventDefault()
+                setDragging(true)
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault()
+                setDragging(false)
+                void tip.add(event.dataTransfer.files)
+              }}
+              onClick={() => inputRef.current?.click()}
+              className={`border-2 border-dashed rounded-lg px-4 py-10 text-center cursor-pointer transition-colors ${
+                dragging
+                  ? 'border-blue-500 bg-blue-50'
+                  : 'border-slate-300 hover:border-slate-400 hover:bg-slate-50'
+              }`}
+            >
+              <p className="text-sm font-medium text-slate-700">
+                {tip.busy ? 'Leyendo los archivos…' : 'Arrastra aquí los Excel'}
+              </p>
+
+              <p className="text-xs text-slate-500 mt-1">
+                o haz clic para buscarlos · .xlsx, .xls, .csv, .txt
+              </p>
+            </div>
+          )}
 
           <input
             ref={inputRef}
@@ -277,8 +386,9 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
               <span className="text-sm text-slate-700">
                 Solo las tipificaciones en MAYÚSCULAS
                 <span className="block text-xs text-slate-500">
-                  Las que traen alguna minúscula quedan fuera de la dinámica y
-                  de las cuentas. Siguen en la hoja de registros.
+                  Las que traen alguna minúscula, las vacías y las de «(en
+                  blanco)» quedan fuera de la dinámica y de las cuentas. Siguen
+                  en la hoja de registros.
                   {report.descartadas > 0 &&
                     ` Ahora mismo deja fuera ${report.descartadas.toLocaleString('es-CO')} filas.`}
                 </span>
@@ -315,7 +425,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
 
             <p className="text-sm text-slate-500 mt-1">
               {tip.rules.agentValue === null
-                ? 'Registros cuya tipificación coincide con el catálogo: contestaron y quedaron tipificados, o sea que pasaron por un agente.'
+                ? 'Los interesados son los registros cuya tipificación coincide con el catálogo. Pasaron agente todos los que quedaron tipificados en mayúsculas, sean del catálogo o no: esa tipificación la escribe el asesor al cerrar la llamada.'
                 : `Los interesados son los que coinciden con el catálogo; los que pasaron agente, los de «${tip.rules.agentValue}».`}
             </p>
           </div>
@@ -328,7 +438,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
               <Stat
                 label={
                   report.descartadas > 0
-                    ? 'Con minúsculas (fuera)'
+                    ? 'Fuera de la dinámica'
                     : 'Sin tipificar'
                 }
                 value={
@@ -345,7 +455,9 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                 <span className="font-medium">Registros</span>, con todas las
                 filas de todos los archivos y las de los interesados en rojo, y{' '}
                 <span className="font-medium">Resumen</span>, la dinámica de
-                tipificación contra la cuenta de «{report.valueLabel}».
+                tipificación contra la cuenta de «{report.valueLabel}», con las
+                filas de los interesados también en rojo —la tipificación y su
+                número—.
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -354,8 +466,11 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                 </label>
 
                 <input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
+                  value={nombreFinal}
+                  // Al dejarlo vacío vuelve a mandar el nombre que se propone
+                  onChange={(event) =>
+                    setName(event.target.value.trim() ? event.target.value : null)
+                  }
                   className="flex-1 min-w-56 border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
                 />
 
@@ -369,6 +484,54 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                   {saving ? 'Generando…' : 'Descargar documento'}
                 </button>
               </div>
+
+              {sugerido && (
+                <p className="text-xs text-slate-500">
+                  {sugerido.downloads === 0
+                    ? `Primer corte de ${sugerido.label} de esta base: se propone el Lote 1.`
+                    : `Van ${sugerido.downloads} ${
+                        sugerido.downloads === 1 ? 'descarga' : 'descargas'
+                      } de ${sugerido.label} de esta base${
+                        sugerido.downloads >= CORTES_POR_DIA
+                          ? ', o sea los tres cortes del día'
+                          : ''
+                      }.`}
+
+                  {sugerido.downloads > 0 && (
+                    <button
+                      onClick={() =>
+                        setCortes((previous) =>
+                          removeCorte(previous, sugerido.key),
+                        )
+                      }
+                      className="ml-2 font-medium text-blue-700 hover:underline"
+                    >
+                      Deshacer la última
+                    </button>
+                  )}
+
+                  {/* Los cortes que se entregaron sin pasar por aquí se suman
+                      a mano: si no, el siguiente saldría con un lote repetido */}
+                  <button
+                    onClick={() =>
+                      setCortes((previous) => addCorte(previous, sugerido.key))
+                    }
+                    className="ml-2 font-medium text-blue-700 hover:underline"
+                    title="Para los cortes de este día que ya entregaste sin usar esta pantalla"
+                  >
+                    Ya entregué otro
+                  </button>
+
+                  {name !== null && (
+                    <button
+                      onClick={() => setName(null)}
+                      className="ml-2 font-medium text-blue-700 hover:underline"
+                    >
+                      Usar «{sugerido.name}»
+                    </button>
+                  )}
+                </p>
+              )}
 
               {saveError && (
                 <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
@@ -387,7 +550,8 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
             <h2 className="font-semibold text-slate-800">Resumen</h2>
 
             <p className="text-sm text-slate-500 mt-1">
-              Lo mismo que va en la hoja «Resumen» del documento.
+              Lo mismo que va en la hoja «Resumen» del documento. Las filas de
+              los interesados van en rojo.
             </p>
           </div>
 
@@ -410,27 +574,42 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {report.summary.map((row) => (
-                  <tr key={row.key}>
-                    <td className="px-5 py-2">
-                      {row.label}
+                {report.summary.map((row) => {
+                  // Los interesados van en rojo, igual que en el documento: la
+                  // fila entera, así que la tipificación y su número también
+                  const interesada = report.interesadosKeys.has(row.key)
 
-                      {!row.inCatalog && (
-                        <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
-                          fuera del catálogo
-                        </span>
-                      )}
-                    </td>
+                  return (
+                    <tr
+                      key={row.key}
+                      className={
+                        interesada ? 'bg-red-100 text-red-800 font-medium' : ''
+                      }
+                    >
+                      <td className="px-5 py-2">
+                        {row.label}
 
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {row.count.toLocaleString('es-CO')}
-                    </td>
+                        {!row.inCatalog && !interesada && (
+                          <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                            fuera del catálogo
+                          </span>
+                        )}
+                      </td>
 
-                    <td className="px-5 py-2 text-right tabular-nums text-slate-500">
-                      {row.rows.toLocaleString('es-CO')}
-                    </td>
-                  </tr>
-                ))}
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {row.count.toLocaleString('es-CO')}
+                      </td>
+
+                      <td
+                        className={`px-5 py-2 text-right tabular-nums ${
+                          interesada ? '' : 'text-slate-500'
+                        }`}
+                      >
+                        {row.rows.toLocaleString('es-CO')}
+                      </td>
+                    </tr>
+                  )
+                })}
 
                 {report.sinTipificar > 0 && (
                   <tr className="text-slate-400">
@@ -586,9 +765,20 @@ function FileCard({ file, onRemove }: FileCardProps) {
         {file.name}
       </span>
 
+      <span
+        className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded ${
+          file.origin === 'ocm'
+            ? 'bg-blue-100 text-blue-700'
+            : 'bg-slate-200 text-slate-600'
+        }`}
+      >
+        {file.origin === 'ocm' ? 'OCM' : 'Equipo'}
+      </span>
+
       <span className="text-xs text-slate-500 shrink-0">
         {file.data.rows.length.toLocaleString('es-CO')} filas ·{' '}
-        {file.data.headers.length} columnas · hoja «{file.data.sheetName}»
+        {file.data.headers.length} columnas
+        {file.origin === 'ocm' ? '' : ` · hoja «${file.data.sheetName}»`}
       </span>
 
       <button

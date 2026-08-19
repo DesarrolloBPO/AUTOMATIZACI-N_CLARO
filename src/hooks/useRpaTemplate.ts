@@ -38,7 +38,11 @@ export function useRpaTemplate(): RpaTemplateData {
       setError(null)
 
       try {
-        setTemplate(toTemplate(name, await parseWorkbook(await read())))
+        const buffer = await read()
+
+        // Los bytes se conservan en la plantilla: con ellos el resultado sale
+        // con el formato de la plantilla (las rayas de la Tabla), no desde cero
+        setTemplate(toTemplate(name, await parseWorkbook(buffer), buffer))
       } catch (cause) {
         setError(
           cause instanceof Error

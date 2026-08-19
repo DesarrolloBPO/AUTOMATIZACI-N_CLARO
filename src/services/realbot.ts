@@ -1,3 +1,4 @@
+import { PlatformNotConfiguredError } from './platformError'
 import type { SendRecord } from '../data/sends'
 
 /**
@@ -14,8 +15,11 @@ import type { SendRecord } from '../data/sends'
  * - `export`: la del último mensaje reconstruida del export de conversaciones
  *   de RealBot. Sirve para envíos ya pasados, pero solo llega al minuto.
  * - `created`: la de arranque, cuando ninguna de las dos se pudo resolver.
+ * - `platform`: la que reporta la plataforma y no hay que reconstruir. Es la de
+ *   los SMS de Inalambria: la tanda sale de una, así que la hora del envío es
+ *   la hora en que salió, sin aproximaciones.
  */
-export type TimeSource = 'finished' | 'export' | 'created'
+export type TimeSource = 'finished' | 'export' | 'created' | 'platform'
 
 export interface BulkSend {
   jobId: string
@@ -69,6 +73,11 @@ export interface BulkSendDetail {
   sentAt: string | null
   timeSource: TimeSource | null
   errorRows: BulkSendError[]
+  /**
+   * A qué números salió, si la plataforma los publica. Inalambria sí; RealBot
+   * no, y por eso es opcional.
+   */
+  phones?: string[]
 }
 
 /**
@@ -86,7 +95,12 @@ async function realbotJson<T>(path: string): Promise<T> {
       error?: string
     } | null
 
-    throw new Error(body?.error ?? `RealBot respondió ${response.status}.`)
+    const motivo = body?.error ?? `RealBot respondió ${response.status}.`
+
+    // Sin token configurado no hay nada que consultar, y eso no es una falla
+    if (response.status === 503) throw new PlatformNotConfiguredError(motivo)
+
+    throw new Error(motivo)
   }
 
   return (await response.json()) as T
@@ -230,6 +244,219 @@ export function matchBulkSends(
   // Sin coincidencia exacta se ofrecen todos los del día: puede que el archivo
   // traiga filas de más (encabezados repetidos, duplicados que RealBot quitó)
   return exact.length > 0 ? exact : sameDay
+}
+
+/**
+ * Qué tanto se parecen los números de un archivo a los de un envío, de 0 a 1.
+ *
+ * Se mide contra el conjunto más grande de los dos, no contra el del archivo.
+ * Un envío de 741 números contiene enteros los 250 de una base más chica, así
+ * que mirando solo el archivo daría 100% y se marcaría con la cantidad del
+ * otro. Contra el mayor eso queda en 0,34 y el envío se descarta, que es lo
+ * correcto: un envío al que le sobran 491 destinatarios no es el de este
+ * archivo.
+ */
+export function phoneMatch(
+  phones: Iterable<string>,
+  sent: Iterable<string>,
+): number {
+  const archivo = new Set(phones)
+  const envio = new Set(sent)
+
+  if (archivo.size === 0 || envio.size === 0) return 0
+
+  let comunes = 0
+
+  for (const phone of envio) {
+    if (archivo.has(phone)) comunes += 1
+  }
+
+  return comunes / Math.max(archivo.size, envio.size)
+}
+
+/** Por debajo de esto los números no son los del archivo: es otro envío */
+export const MIN_PHONE_MATCH = 0.8
+
+/**
+ * Entre varios envíos candidatos, el que de verdad corresponde al archivo.
+ *
+ * Cruzar por cantidad —«la base tiene 250 filas y este envío fue de 250»— es
+ * suficiente casi siempre, pero se cae justo cuando más duele: el día que salen
+ * dos bases del mismo tamaño no hay forma de saber cuál es cuál, y el envio
+ * queda esperando a que alguien elija a mano.
+ *
+ * Cuando la plataforma publica a qué números le salió cada envío —Inalambria
+ * sí— la duda se resuelve sola: se comparan los celulares del archivo con los
+ * del envío y gana el que los tenga.
+ *
+ * Se exige que el parecido sea alto **y** que le saque ventaja clara al
+ * segundo: dos lotes del mismo día pueden compartir números repetidos, y ante
+ * la duda es mejor no marcar que marcar el que no es.
+ */
+export async function pickByPhones(
+  candidates: BulkSend[],
+  phones: string[],
+  fetchPhones: (jobId: string) => Promise<string[]>,
+): Promise<BulkSend | null> {
+  if (phones.length === 0 || candidates.length === 0) return null
+
+  const buscados = new Set(phones)
+
+  const puntajes: { job: BulkSend; parecido: number }[] = []
+
+  for (const job of candidates) {
+    const suyos = await fetchPhones(job.jobId).catch(() => null)
+
+    if (!suyos || suyos.length === 0) continue
+
+    puntajes.push({ job, parecido: phoneMatch(buscados, suyos) })
+  }
+
+  puntajes.sort((a, b) => b.parecido - a.parecido)
+
+  const [mejor, segundo] = puntajes
+
+  /** Tiene que despegarse del segundo, o la duda sigue en pie */
+  const VENTAJA = 0.2
+
+  if (!mejor || mejor.parecido < MIN_PHONE_MATCH) return null
+  if (segundo && mejor.parecido - segundo.parecido < VENTAJA) return null
+
+  return mejor.job
+}
+
+/**
+ * El envío que de verdad corresponde a un archivo, o null si no se puede
+ * afirmar cuál es.
+ *
+ * Que quede un solo candidato no alcanza para marcarlo. Cuando la cantidad no
+ * cuadra, `matchBulkSends` devuelve **todos** los envíos del día —el archivo
+ * pudo traer filas de más—, así que si ese día hubo un único envío, ese único
+ * candidato es el que sale, sea de este archivo o de otro. Es lo que pasó el
+ * 18/08: la base de Recuperaciones, de 250 filas, quedó marcada con el envío
+ * de la de OUT, que salió a 741 números.
+ *
+ * Por eso solo se marca solo en dos casos:
+ *
+ * 1. **Los números lo confirman**: la plataforma dice a qué celulares salió
+ *    cada envío —Inalambria sí— y son los del archivo. Manda sobre todo lo
+ *    demás, incluso si la cantidad de otro envío cuadra mejor.
+ * 2. **La cantidad cuadra exacta** y hay un único envío con ella, cuando la
+ *    plataforma no publica los números: es el caso de RealBot.
+ *
+ * Si no se da ninguno de los dos se devuelve null y el archivo queda para
+ * elegir a mano: preferimos no marcar a marcar mal.
+ */
+export async function resolveBulkSend({
+  candidates,
+  quantity,
+  phones,
+  fetchPhones,
+}: {
+  candidates: BulkSend[]
+  /** Filas del archivo; null cuando no se pudieron contar */
+  quantity: number | null
+  /** Celulares del archivo, si se pudieron leer */
+  phones: string[]
+  /** Solo las plataformas que publican los destinatarios lo traen */
+  fetchPhones?: (jobId: string) => Promise<string[]>
+}): Promise<BulkSend | null> {
+  if (candidates.length === 0) return null
+
+  // Con números se decide con números, aunque la cantidad cuadre: en SMS salen
+  // dos bases de 250 el mismo día y la cantidad no distingue cuál fue cuál
+  if (fetchPhones && phones.length > 0) {
+    return pickByPhones(candidates, phones, fetchPhones)
+  }
+
+  if (
+    candidates.length === 1 &&
+    quantity !== null &&
+    candidates[0].total === quantity
+  ) {
+    return candidates[0]
+  }
+
+  return null
+}
+
+/**
+ * Margen entre las filas del archivo y los destinatarios del envío.
+ *
+ * La plataforma descarta números por el camino: la base de recu del 18/08 tenía
+ * 744 filas y el envío salió a 741. Eso es normal y no significa nada.
+ */
+const MARGEN_CANTIDAD = 0.1
+
+/**
+ * Si un envío puede ser el de un archivo, mirando solo la cantidad.
+ *
+ * No es para elegir envío —para eso están el lote y los números—, sino para
+ * descartar los imposibles: un archivo de 250 filas marcado con un envío de
+ * 741 destinatarios no es un descarte de la plataforma, es otro archivo.
+ */
+export function fitsByQuantity(rows: number, total: number): boolean {
+  return Math.abs(total - rows) <= rows * MARGEN_CANTIDAD
+}
+
+/**
+ * Si el detalle de un envío llegó completo.
+ *
+ * El panel de Inalambria a veces devuelve el listado de mensajes corto: el
+ * envío dice 743 destinatarios y el detalle trae 714. Con un detalle así no se
+ * puede afirmar nada de los que faltan —no se sabe si no salieron o si el panel
+ * no los publicó—, así que en ese caso se prefiere lo que dice el resumen del
+ * envío y no se inventan errores.
+ *
+ * RealBot no publica destinatarios: su detalle no trae `phones` y siempre
+ * cuenta como completo, que es como funcionó desde el principio.
+ */
+export function isDetailComplete(
+  job: BulkSend,
+  detail: BulkSendDetail | null,
+): boolean {
+  if (!detail?.phones) return true
+
+  return detail.phones.length >= job.total
+}
+
+/**
+ * Los números del archivo que se quedaron sin mensaje.
+ *
+ * Inalambria no los reporta como fallidos y ahí está el problema: el envío del
+ * 18/08 a las 12:43 dice «250 mensajes, 0 con error», pero el detalle solo trae
+ * 226 destinatarios. Los 24 que faltan no salen por ningún lado, y son justo
+ * los que la operación necesita ver para volver a mandarlos. No están al final
+ * del archivo ni son filas mal escritas —esas ni siquiera pasan el filtro de
+ * `readPhones`—: están repartidos por toda la base.
+ *
+ * Se sacan comparando lo que se mandó con lo que llegó a tener mensaje. Y solo
+ * si las dos listas se parecen: si apenas se cruzan, lo que hay es un envío que
+ * no era de este archivo, y devolver la base entera como error sería peor que
+ * no decir nada.
+ */
+export function missingRecipients(
+  phones: string[],
+  sent: string[] | null | undefined,
+): BulkSendError[] {
+  if (!sent || sent.length === 0 || phones.length === 0) return []
+
+  const salieron = new Set(sent)
+  const delArchivo = [...new Set(phones)]
+
+  const comunes = delArchivo.filter((phone) => salieron.has(phone))
+
+  /** Por debajo de esto el envío no es de este archivo y no hay nada que decir */
+  if (comunes.length < delArchivo.length / 2) return []
+
+  return delArchivo
+    .filter((phone) => !salieron.has(phone))
+    .map((phone) => ({
+      to: phone,
+      // Es lo único que se puede afirmar: la plataforma no le generó mensaje.
+      // El motivo no lo publica
+      error: 'sin mensaje en la plataforma',
+    }))
 }
 
 /** Si algún envío del día sigue corriendo, el día todavía no está cerrado */

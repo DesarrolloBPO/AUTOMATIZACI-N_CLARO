@@ -54,12 +54,17 @@ async function realbotGet(path, params = {}) {
     },
   })
 
-  if (response.status === 401) {
+  // Un token vencido no llega como 401 sino como 403 «El token ha expirado»,
+  // que sin traducir no dice qué hacer: los dos son lo mismo, hay que copiar
+  // otro del panel
+  if (response.status === 401 || response.status === 403) {
     const error = new Error(
-      'RealBot rechazó el token (401). Los tokens duran unos días: hay que ' +
-        'volver a copiarlo del panel y actualizar REALBOT_TOKEN.',
+      `RealBot rechazó el token (${response.status}). Los tokens duran unos ` +
+        'días: hay que volver a copiarlo del panel (consola de ' +
+        "app.realbotia.com, `localStorage.getItem('pkt')`) y actualizar " +
+        'REALBOT_TOKEN en el .env.',
     )
-    error.status = 401
+    error.status = response.status
 
     throw error
   }

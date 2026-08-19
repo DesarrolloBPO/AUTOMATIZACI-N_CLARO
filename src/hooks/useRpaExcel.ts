@@ -10,6 +10,7 @@ import {
   splitBySizes,
 } from '../services/rpaExcel'
 import type { RpaTemplate, SplitMode } from '../services/rpaExcel'
+import { buildRpaXlsx } from '../services/rpaStyledXlsx'
 import {
   mergeSheets,
   parseWorkbook,
@@ -75,13 +76,32 @@ export interface RpaExcel {
   merge: (sources: RpaSource[], options: MergeOptions) => Promise<void>
 }
 
-/** El tipo MIME correcto según el formato, para que Excel lo abra bien */
+/**
+ * Serializa las filas al formato pedido.
+ *
+ * En xlsx, si hay plantilla se escribe partiendo de sus bytes para conservar su
+ * formato —las rayas de la Tabla, los anchos—; el encabezado sale de la propia
+ * plantilla, así que aquí solo van las filas de datos. Si por lo que sea el
+ * escritor con estilos falla, se cae al de SheetJS: mejor un archivo sin rayas
+ * que ningún archivo. En CSV no hay estilos que conservar.
+ */
 async function toBlob(
   data: SheetData,
   rows: unknown[][],
   format: ExportFormat,
+  template: RpaTemplate | null,
 ) {
-  return format === 'csv' ? toCsvBlob(data, rows) : toXlsxBlob(data, rows)
+  if (format === 'csv') return toCsvBlob(data, rows)
+
+  if (template?.buffer) {
+    try {
+      return await buildRpaXlsx(template.buffer, rows)
+    } catch {
+      // Se cae a SheetJS: sale sin el formato de la plantilla, pero sale
+    }
+  }
+
+  return toXlsxBlob(data, rows)
 }
 
 /**
@@ -253,6 +273,7 @@ export function useRpaExcel(
             data,
             markRpaColumn(part, rpaColumn, label),
             options.format,
+            options.template,
           )
 
           zip.file(name, blob)
@@ -324,7 +345,12 @@ export function useRpaExcel(
         const base = safeFileName(mergedBaseName(stripExtension(sources[0].name)))
         const name = `${base}.${options.format}`
 
-        const blob = await toBlob(merged, merged.rows, options.format)
+        const blob = await toBlob(
+          merged,
+          merged.rows,
+          options.format,
+          options.template,
+        )
 
         saveBlob(blob, name)
         append(`GENERADO: ${name} con ${merged.rows.length} registros totales.`)

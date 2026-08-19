@@ -11,19 +11,33 @@ import type {
   ChannelRules,
   ColumnMatch,
 } from '../services/tipificaciones'
+import { fetchOcmRecords } from '../services/ocm'
+import type { OcmLoad } from '../services/ocm'
 import { buildReport } from '../services/tipificacionesReport'
 import type { Report } from '../services/tipificacionesReport'
 import { parseWorkbook } from '../services/workbook'
 import type { SheetData } from '../services/workbook'
+
+/** De dónde salió lo que se está comparando */
+export type FileOrigin = 'local' | 'ocm'
 
 /** Un archivo cargado */
 export interface LoadedFile {
   /** Clave única en la lista */
   key: string
   name: string
+  origin: FileOrigin
   data: SheetData
   /** Por qué no se pudo leer, si fue el caso */
   error: string | null
+  /**
+   * Campaña de la carga en OCM: es lo que dice si la base es de Out o de
+   * Recuperaciones, y con eso se propone el nombre del documento. Los archivos
+   * arrastrados desde el equipo no la traen: ahí solo queda el nombre.
+   */
+  campaign?: string | null
+  /** Fecha de la carga en OCM (yyyy-mm-dd) */
+  date?: string | null
 }
 
 export interface TipificacionesData {
@@ -43,6 +57,10 @@ export interface TipificacionesData {
   /** Puntaje de cada columna del conjunto, para los desplegables */
   columns: ColumnMatch[]
   add: (files: FileList | File[]) => Promise<void>
+  /** Trae los registros de unas cargas de OCM y las suma a la comparación */
+  addFromOcm: (loads: OcmLoad[]) => Promise<void>
+  /** Cargas de OCM que ya están en la lista, por su idload */
+  ocmChosen: ReadonlySet<number>
   remove: (key: string) => void
   clear: () => void
   /** Cambia a mano la columna de tipificaciones; null vuelve a la detección */
@@ -141,6 +159,7 @@ export function useTipificaciones(): TipificacionesData {
           loaded.push({
             key,
             name: file.name,
+            origin: 'local',
             data: await parseWorkbook(await file.arrayBuffer()),
             error: null,
           })
@@ -148,11 +167,70 @@ export function useTipificaciones(): TipificacionesData {
           loaded.push({
             key,
             name: file.name,
+            origin: 'local',
             data: { sheetName: '', headers: [], rows: [] },
             error:
               cause instanceof Error
                 ? cause.message
                 : 'No se pudo leer el archivo.',
+          })
+        }
+      }
+
+      setFiles((previous) => [
+        ...previous,
+        ...loaded.filter(
+          (file) => !previous.some((known) => known.key === file.key),
+        ),
+      ])
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  /** La clave de una carga: es lo que evita traerla dos veces */
+  const ocmKey = (load: OcmLoad) => `ocm:${load.idload}`
+
+  /**
+   * Trae los registros de unas cargas de OCM.
+   *
+   * Una carga grande son varias vueltas contra el API, así que se piden de a
+   * una y no todas a la vez. Cada una entra a la lista como un archivo más: de
+   * ahí en adelante se juntan igual que los lotes de una misma base.
+   */
+  const addFromOcm = useCallback(async (loads: OcmLoad[]) => {
+    if (loads.length === 0) return
+
+    setBusy(true)
+
+    try {
+      const loaded: LoadedFile[] = []
+
+      for (const load of loads) {
+        const key = ocmKey(load)
+
+        try {
+          loaded.push({
+            key,
+            name: load.name,
+            origin: 'ocm',
+            data: await fetchOcmRecords(load),
+            error: null,
+            campaign: load.campaign,
+            date: load.date,
+          })
+        } catch (cause) {
+          loaded.push({
+            key,
+            name: load.name,
+            origin: 'ocm',
+            data: { sheetName: '', headers: [], rows: [] },
+            campaign: load.campaign,
+            date: load.date,
+            error:
+              cause instanceof Error
+                ? cause.message
+                : 'No se pudieron leer los registros de la carga.',
           })
         }
       }
@@ -191,6 +269,15 @@ export function useTipificaciones(): TipificacionesData {
     () => files.filter((file) => !file.error),
     [files],
   )
+
+  /** Para que la lista de OCM marque las cargas que ya están elegidas */
+  const ocmChosen = useMemo(() => {
+    return new Set(
+      files
+        .filter((file) => file.origin === 'ocm')
+        .map((file) => Number(file.key.slice('ocm:'.length))),
+    )
+  }, [files])
 
   const report = useMemo(() => {
     if (readable.length === 0 || catalog.length === 0) return null
@@ -242,6 +329,8 @@ export function useTipificaciones(): TipificacionesData {
     report,
     columns,
     add,
+    addFromOcm,
+    ocmChosen,
     remove,
     clear,
     setTipColumn: setTipChoice,
