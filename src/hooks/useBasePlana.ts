@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { DriveItem } from '../services/graph'
+import { useAutoRefresh } from './useAutoRefresh'
 
 export type BasePlanaStatus = 'loading' | 'ready' | 'error'
 
@@ -75,6 +76,18 @@ export function useBasePlana(): BasePlanaData {
   useEffect(() => {
     void load()
   }, [load])
+
+  /**
+   * La carpeta se mantiene sola: la base plana que alguien acaba de dejar en
+   * SharePoint aparece sin recargar la página. Solo sondea mientras RPA Excel
+   * esté abierto, que es donde vive este hook.
+   */
+  useAutoRefresh(
+    useCallback(() => {
+      void load()
+    }, [load]),
+    { enabled: true },
+  )
 
   return { status, error, files, url, lastSync, refresh: load }
 }

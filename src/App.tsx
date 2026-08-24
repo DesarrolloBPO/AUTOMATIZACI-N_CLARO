@@ -3,13 +3,17 @@ import { useCallback, useMemo, useState, useEffect } from 'react'
 import Sidebar from './components/Sidebar'
 import type { Page } from './components/Sidebar'
 import Header from './components/Header'
+import Novedades from './components/Novedades'
 import RpaExcel from './components/RpaExcel'
 import Tipificaciones from './components/Tipificaciones'
+import Wasapi from './components/Wasapi'
 import SendFilters from './components/SendFilters'
 import { emptyFilters } from './data/filters'
 import type { FilterState } from './data/filters'
 import SendTable from './components/SendTable'
+import SentTotals from './components/SentTotals'
 import SharePointFolders from './components/SharePointFolders'
+import FolderMenu from './components/FolderMenu'
 import BatchDialog from './components/BatchDialog'
 import RealbotPicker from './components/RealbotPicker'
 import TrackingExport from './components/TrackingExport'
@@ -22,10 +26,15 @@ import {
   unfinishedThatDay,
 } from './services/realbot'
 import type { BulkSend } from './services/realbot'
+import { totalEnviado } from './services/enviados'
 import { PlatformNotConfiguredError } from './services/platformError'
 import { INALAMBRIA, platformFor, REALBOT } from './services/platforms'
 
+import { sharePointFolders } from './data/sharepointFolders'
 import { useSharePoint } from './hooks/useSharePoint'
+import { useBasePlana } from './hooks/useBasePlana'
+import { useFolderWatch } from './hooks/useFolderWatch'
+import type { WatchedFolder } from './hooks/useFolderWatch'
 import { useTracking } from './hooks/useTracking'
 import { usePlatformSync } from './hooks/usePlatformSync'
 import { useAutoRefresh } from './hooks/useAutoRefresh'
@@ -33,6 +42,25 @@ import { useFileActions } from './hooks/useFileActions'
 import type { ExportFormat } from './hooks/useFileActions'
 import { sends as mockSends } from './data/sends'
 import type { SendRecord } from './data/sends'
+
+/** Ruedita de carga para el botón «Actualizar», sin librería de iconos */
+function SpinnerIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      className={`animate-spin ${className}`}
+      aria-hidden="true"
+    >
+      {/* El aro completo, apagado, y encima el trozo que gira */}
+      <circle cx="12" cy="12" r="9" className="opacity-25" />
+      <path d="M21 12a9 9 0 0 0-9-9" />
+    </svg>
+  )
+}
 
 /** Hora local en formato HH:mm:ss a partir de una fecha ISO */
 function timeOf(iso: string) {
@@ -44,7 +72,7 @@ function timeOf(iso: string) {
 
 function App() {
   /** Pantalla que se está viendo, la que elige el menú lateral */
-  const [page, setPage] = useState<Page>('dashboard')
+  const [page, setPage] = useState<Page>('novedades')
 
   const [filters, setFilters] = useState<FilterState>(emptyFilters)
 
@@ -55,6 +83,57 @@ function App() {
   // Conexión con SharePoint por Microsoft Graph
   const sharePoint = useSharePoint()
   const tracking = useTracking()
+
+  /**
+   * La carpeta de bases planas, que va por su lado.
+   *
+   * Se monta aquí —y no solo dentro de RPA Excel— porque Novedades también la
+   * vigila: si solo viviera en esa pantalla, lo que entrara a Base Plana no se
+   * vería hasta abrirla. La caché de la API absorbe el sondeo de más.
+   */
+  const basePlana = useBasePlana()
+
+  /**
+   * Las carpetas que se vigilan, con lo que trajo la última lectura.
+   *
+   * `files: null` es «todavía no se ha leído», que no es lo mismo que una
+   * carpeta vacía: useFolderWatch deja quietas las que llegan así, para no
+   * tomar una lectura a medias como si todo hubiera desaparecido.
+   */
+  const watchedFolders = useMemo<WatchedFolder[]>(() => {
+    const canales = sharePointFolders.map((folder) => ({
+      id: folder.id,
+      name: folder.name,
+      url: folder.url,
+      channel: folder.channel,
+      group: folder.group,
+      files: sharePoint.filesByFolder[folder.id] ?? null,
+      error: sharePoint.folderErrors[folder.id] ?? null,
+    }))
+
+    return [
+      ...canales,
+      {
+        id: 'BASE-PLANA',
+        name: 'Base Plana',
+        url: basePlana.url ?? '',
+        channel: null,
+        group: null,
+        files: basePlana.status === 'ready' ? basePlana.files : null,
+        error: basePlana.error,
+      },
+    ]
+  }, [
+    sharePoint.filesByFolder,
+    sharePoint.folderErrors,
+    basePlana.files,
+    basePlana.status,
+    basePlana.error,
+    basePlana.url,
+  ])
+
+  /** Los archivos que fueron entrando, que es de lo que vive Novedades */
+  const watch = useFolderWatch(watchedFolders)
 
   /** Tras subir lotes se relee SharePoint sin caché, para que aparezcan ya */
   const refreshFolders = useCallback(() => {
@@ -193,8 +272,15 @@ function App() {
     },
   }
 
-  /** Mientras se leen las carpetas o corre el cruce, la tabla está cambiando */
-  const isRefreshing = sharePoint.status === 'loading' || realbotSync.running
+  /**
+   * Mientras se leen las carpetas o corre el cruce, la tabla está cambiando.
+   *
+   * `refreshing` cubre la relectura a mano, que deja el estado en `'ready'`
+   * para no vaciar la tabla; sin ella el botón no se enteraba de nada hasta
+   * que arrancaba el cruce.
+   */
+  const isRefreshing =
+    sharePoint.status === 'loading' || sharePoint.refreshing || realbotSync.running
 
   /**
    * El botón «Actualizar» del panel: rehace la tabla entera, a mano.
@@ -209,7 +295,18 @@ function App() {
     smsSync.reset()
 
     void sharePoint.refresh(true)
-  }, [whatsappSync.reset, smsSync.reset, sharePoint.refresh])
+  }, [whatsappSync, smsSync, sharePoint])
+
+  /**
+   * El «Actualizar» de Novedades: solo relee las carpetas, sin caché.
+   *
+   * No toca el cruce contra las plataformas —eso es cosa del panel— porque ahí
+   * lo único que importa es si entró un archivo.
+   */
+  const handleRefreshNovedades = useCallback(() => {
+    void sharePoint.refresh(true)
+    void basePlana.refresh(true)
+  }, [sharePoint, basePlana])
 
   /** Si la pantalla se mantiene sola al día. Se recuerda entre sesiones */
   const [autoRefresh, setAutoRefresh] = useState<boolean>(() => {
@@ -221,10 +318,10 @@ function App() {
   }, [autoRefresh])
 
   /**
-   * Lectura de fondo, cada minuto y al volver a la pestaña.
+   * Lectura de fondo, cada pocos segundos y al volver a la pestaña.
    *
-   * Va **sin** `force`: dentro de su minuto de caché la API responde con lo que
-   * ya tiene, y solo cuando de verdad relee SharePoint cambia la hora de la
+   * Va **sin** `force`: dentro de la ventana de caché la API responde con lo
+   * que ya tiene, y solo cuando de verdad relee SharePoint cambia la hora de la
    * lectura y con ella se cruzan los archivos nuevos contra las plataformas. Y
    * va sin `reset`, a diferencia del botón: el sondeo mira lo que llegó, no
    * rehace de cero lo que ya está revisado.
@@ -232,7 +329,7 @@ function App() {
   useAutoRefresh(
     useCallback(() => {
       void sharePoint.refresh()
-    }, [sharePoint.refresh]),
+    }, [sharePoint]),
     { enabled: autoRefresh },
   )
 
@@ -247,33 +344,18 @@ function App() {
   )
 
   /**
-   * Sin cantidad conocida las tarjetas cuentan envíos en lugar de sumarlos.
-   * La cantidad solo se sabe al marcar como listo, que es cuando se lee el
-   * archivo y se cuentan sus filas.
+   * Lo enviado por cada canal, que es lo que va debajo del cuadro de LISTO.
+   *
+   * Sale de `doneSends` y no de todos los filtrados: la cantidad solo se
+   * conoce al marcar el envío —ahí se lee lo que reporta la plataforma— así
+   * que sumar los pendientes daría un número inventado.
    */
-  const hasQuantities = useMemo(() => {
-    return filteredSends.some(
-      (send) => send.quantity !== null && send.quantity !== undefined,
-    )
-  }, [filteredSends])
+  const totalWhatsApp = useMemo(
+    () => totalEnviado(doneSends, 'WhatsApp'),
+    [doneSends],
+  )
 
-  // Total SMS
-  const totalSMS = useMemo(() => {
-    const matches = filteredSends.filter((send) => send.channel === 'SMS')
-
-    return hasQuantities
-      ? matches.reduce((total, send) => total + (send.quantity ?? 0), 0)
-      : matches.length
-  }, [filteredSends, hasQuantities])
-
-  // Total WhatsApp
-  const totalWhatsApp = useMemo(() => {
-    const matches = filteredSends.filter((send) => send.channel === 'WhatsApp')
-
-    return hasQuantities
-      ? matches.reduce((total, send) => total + (send.quantity ?? 0), 0)
-      : matches.length
-  }, [filteredSends, hasQuantities])
+  const totalSMS = useMemo(() => totalEnviado(doneSends, 'SMS'), [doneSends])
 
   /**
    * Cuántos lotes hay en SharePoint por canal y por día.
@@ -519,10 +601,25 @@ function App() {
           <Header
             darkMode={darkMode}
             toggleDarkMode={toggleDarkMode}
+            unread={watch.unread}
+            onOpenNovedades={() => setPage('novedades')}
           />
         </div>
 
         <main className="p-8 flex-1 overflow-y-auto">
+
+          {page === 'novedades' && (
+            <Novedades
+              darkMode={darkMode}
+              folders={watchedFolders}
+              watch={watch}
+              refreshing={sharePoint.refreshing}
+              error={sharePoint.error}
+              lastSync={sharePoint.lastSync}
+              onRefresh={handleRefreshNovedades}
+              fetchFileBuffer={sharePoint.fetchFileBuffer}
+            />
+          )}
 
           {page === 'rpa-excel' && (
             <RpaExcel
@@ -533,6 +630,8 @@ function App() {
           )}
 
           {page === 'tipificaciones' && <Tipificaciones darkMode={darkMode} />}
+
+          {page === 'wasapi' && <Wasapi darkMode={darkMode} />}
 
           {/* El panel se queda montado al pasar a RPA Excel, para no volver a
               leer SharePoint al regresar. Con `contents` el div no cuenta para
@@ -591,15 +690,21 @@ function App() {
                   Automático
                 </label>
 
+                {/* Atajo a las carpetas de SharePoint, para no bajar hasta el
+                    panel del final ni buscarlas en el sitio */}
+                <FolderMenu darkMode={darkMode} basePlanaUrl={basePlana.url} />
+
                 <button
                   onClick={handleRefresh}
                   disabled={isRefreshing}
-                  className={`px-4 py-2 text-sm font-medium rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`px-4 py-2 text-sm font-medium rounded-lg border transition-colors inline-flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
                       : 'border-slate-300 text-slate-700 bg-white hover:bg-slate-50'
                   }`}
                 >
+                  {isRefreshing && <SpinnerIcon className="h-4 w-4" />}
+
                   {isRefreshing ? 'Actualizando…' : 'Actualizar'}
                 </button>
 
@@ -748,6 +853,13 @@ function App() {
                 emptyMessage="Marca un envío como listo para que aparezca aquí."
                 toolbar={<TrackingExport sends={doneSends} />}
                 {...tableHandlers}
+              />
+
+              {/* Cuánto salió por cada canal, de lo que está marcado listo */}
+              <SentTotals
+                darkMode={darkMode}
+                whatsApp={totalWhatsApp}
+                sms={totalSMS}
               />
 
               <SharePointFolders

@@ -1,10 +1,17 @@
 /** Las pantallas que tiene la aplicación */
-export type Page = 'dashboard' | 'rpa-excel' | 'tipificaciones'
+export type Page =
+  | 'novedades'
+  | 'dashboard'
+  | 'rpa-excel'
+  | 'tipificaciones'
+  | 'wasapi'
 
 const pages: { id: Page; label: string; hint: string }[] = [
+  { id: 'novedades', label: 'Novedades', hint: 'Archivos que entran' },
   { id: 'dashboard', label: 'Dashboard', hint: 'Envíos y seguimiento' },
   { id: 'rpa-excel', label: 'RPA Excel', hint: 'Dividir y unir bases' },
   { id: 'tipificaciones', label: 'Tipificaciones', hint: 'Interesados y gestión' },
+  { id: 'wasapi', label: 'Wasapi', hint: 'Chats del día y su dato' },
 ]
 
 interface SidebarProps {

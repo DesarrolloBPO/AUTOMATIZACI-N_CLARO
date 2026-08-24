@@ -12,6 +12,11 @@
  *   «Resumen»   — la tabla dinámica: la tipificación en las filas y en los
  *                 valores la cuenta de CVAON (o de NUMERO1 si no hay CVAON).
  *
+ * La dinámica sale **filtrada a los interesados**, que son los que van en rojo:
+ * se ven solo esas filas y el total de ellas. Las demás tipificaciones siguen
+ * en el desplegable del filtro, desmarcadas, y en la hoja «Registros» siguen
+ * estando todas las filas. Ver `ocultasLabels()`.
+ *
  * Se arma con el escritor propio (`xlsxWriter.ts`) y no con SheetJS: el rojo
  * es parte del pedido y la versión libre de SheetJS no escribe colores.
  */
@@ -285,21 +290,38 @@ function resumenSheet(
           : []),
       ]
 
-  // Las filas de interesados van en rojo dentro de la dinámica: en Voice las
-  // que están duplicadas contra el catálogo, en Blaster las de «FUNC_SKILL».
-  // Marca la fila entera, así que la etiqueta y su número quedan los dos en
-  // rojo, que es como se pide.
+  /**
+   * Solo los interesados, que son los que van en rojo: en Voice las
+   * tipificaciones duplicadas contra el catálogo, en Blaster las de
+   * «FUNC_SKILL».
+   *
+   * La dinámica abre con el filtro puesto en ellos —lo demás queda desmarcado,
+   * ver `ocultasLabels()`—, así que la hoja tiene que pintar lo mismo: si
+   * listara todas las tipificaciones, el archivo mostraría una cosa hasta que
+   * alguien pulsara «Actualizar» y otra después.
+   */
+  const visibles = body.filter((row) =>
+    report.interesadosKeys.has(normalize(row.label)),
+  )
+
+  // Van en rojo la fila entera, así que la etiqueta y su número quedan los dos
+  // en rojo, que es como se pide
   const redRows = new Set<number>()
 
-  for (const row of body) {
-    if (report.interesadosKeys.has(normalize(row.label))) redRows.add(rows.length)
+  for (const row of visibles) {
+    redRows.add(rows.length)
 
     rows.push([row.label, row.count])
   }
 
+  /**
+   * El total es el de lo que quedó a la vista, no el de todos los registros:
+   * es lo que calcula Excel con el filtro puesto, así que actualizar la
+   * dinámica no lo mueve.
+   */
   rows.push([
     'Total general',
-    pivot ? pivot.total : report.cantidad,
+    visibles.reduce((suma, row) => suma + row.count, 0),
   ])
 
   return {
@@ -334,6 +356,40 @@ function interesadasLabels(report: Report) {
 }
 
 /**
+ * Lo que queda **desmarcado** en el filtro de la dinámica: todo lo que no va en
+ * rojo.
+ *
+ * Así la dinámica abre mostrando solo a los interesados y su total, que es como
+ * se lee el informe. Los demás valores siguen en el desplegable del filtro, sin
+ * marcar: se pueden volver a marcar en Excel sin rehacer nada, y la hoja
+ * «Registros» sigue teniendo todas las filas para contarlas.
+ *
+ * Los textos van tal cual aparecen en la celda, que es como Excel los lista. El
+ * vacío —que la dinámica llama «(en blanco)»— se nombra con la cadena vacía,
+ * que es lo único que lo distingue.
+ */
+function ocultasLabels(report: Report) {
+  // `ocultas` ya trae lo que el canal descarta por no ser tipificación
+  const labels = new Set<string>(report.ocultas)
+
+  if (report.tipColumn < 0) return labels
+
+  for (const row of report.sheet.rows) {
+    const value = row[report.tipColumn]
+
+    if (value == null || String(value).trim() === '') {
+      labels.add('')
+
+      continue
+    }
+
+    if (!report.interesadosKeys.has(normalize(value))) labels.add(String(value))
+  }
+
+  return labels
+}
+
+/**
  * Genera el .xlsx: los registros y, en la otra hoja, la tabla dinámica.
  *
  * Sin columna de tipificación o de valor no hay dinámica que armar —Excel
@@ -358,7 +414,7 @@ export function buildReportWorkbook(report: Report): Promise<Blob> {
         rowField: report.tipColumn,
         dataField: report.valueColumn,
         dataName: `Cuenta de ${report.valueLabel}`,
-        hidden: report.ocultas,
+        hidden: ocultasLabels(report),
         red: interesadasLabels(report),
       })
     : null

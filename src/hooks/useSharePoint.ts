@@ -20,6 +20,15 @@ interface ApiFolder {
 
 export interface SharePointData {
   status: SharePointStatus
+  /**
+   * Si hay una relectura a mano en curso. `status` se queda en `'ready'`
+   * mientras se releen carpetas ya pintadas —para no vaciar la tabla—, así que
+   * es esta bandera la que sabe si el botón «Actualizar» está trabajando.
+   *
+   * Solo se enciende con `force`: el sondeo de fondo no debe hacer parpadear
+   * el botón cada pocos segundos.
+   */
+  refreshing: boolean
   /** Error general: la API caída o mal configurada */
   error: string | null
   /** Archivos por carpeta, con la clave de SharePointFolder.id */
@@ -55,6 +64,7 @@ export interface UploadedFile {
  */
 export function useSharePoint(): SharePointData {
   const [status, setStatus] = useState<SharePointStatus>('loading')
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [folders, setFolders] = useState<ApiFolder[]>([])
   const [lastSync, setLastSync] = useState<Date | null>(null)
@@ -66,6 +76,7 @@ export function useSharePoint(): SharePointData {
     if (loadingRef.current) return
 
     loadingRef.current = true
+    if (force) setRefreshing(true)
     setStatus((previous) => (previous === 'ready' ? 'ready' : 'loading'))
     setError(null)
 
@@ -97,6 +108,7 @@ export function useSharePoint(): SharePointData {
       setStatus('error')
     } finally {
       loadingRef.current = false
+      if (force) setRefreshing(false)
     }
   }, [])
 
@@ -171,6 +183,7 @@ export function useSharePoint(): SharePointData {
 
   return {
     status,
+    refreshing,
     error,
     filesByFolder,
     folderErrors,

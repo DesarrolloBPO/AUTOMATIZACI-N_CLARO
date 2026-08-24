@@ -19,6 +19,7 @@ import {
   listBulkSends,
   startBulkSendWatcher,
 } from './realbot.mjs'
+import { checkWasapiConfig, listDayChats, wasapiToday } from './wasapi.mjs'
 
 const PORT = Number(process.env.API_PORT ?? 3001)
 
@@ -43,10 +44,104 @@ function sendJson(response, status, body) {
 /** Graph rechaza las peticiones si van muchas a la vez */
 const MAX_PARALELO = 2
 
-/** El resultado se guarda un rato: recargar la página no vuelve a pegarle a Graph */
-const CACHE_MS = Number(process.env.API_CACHE_MS ?? 60_000)
+/**
+ * El resultado se guarda un rato: recargar la página no vuelve a pegarle a
+ * Graph, y las pestañas abiertas comparten una sola lectura en vez de una cada
+ * una.
+ *
+ * Tiene que quedar **por debajo** del sondeo de la pantalla
+ * (`VITE_REFRESH_MS`, 15 s): si fueran iguales, un sondeo podría caer dentro de
+ * la ventana y lo nuevo tardaría hasta dos vueltas en verse. Con 10 s, cada
+ * sondeo la encuentra vencida y relee, así que un envío aparece en unos 15
+ * segundos.
+ */
+const CACHE_MS = Number(process.env.API_CACHE_MS ?? 10_000)
 
-let cache = { at: 0, payload: null }
+/**
+ * Lo ya leído, por clave: las carpetas, los chats de cada día, las cargas de
+ * OCM, la carpeta de bases planas.
+ *
+ * Responde con lo que hay y **se pone al día por detrás**. Es lo que permite
+ * que la pantalla sondee cada pocos segundos sin quedarse esperando: leer un
+ * día de Wasapi cuesta unos doce segundos —el tablero del embudo es lento—, así
+ * que si cada sondeo esperara la lectura, la pantalla viviría cargando. Así el
+ * sondeo responde al instante con lo último que se sabe y la lectura nueva la
+ * recibe el sondeo siguiente.
+ *
+ * Y de una misma clave se lee una sola vez a la vez: diez pestañas abiertas —o
+ * el sondeo pisándose con el botón «Actualizar»— comparten esa lectura en vez
+ * de disparar diez contra Graph o contra Wasapi.
+ */
+const cachés = new Map()
+
+function entradaDe(clave) {
+  let entrada = cachés.get(clave)
+
+  if (!entrada) {
+    entrada = { at: 0, payload: null, enVuelo: null }
+    cachés.set(clave, entrada)
+  }
+
+  return entrada
+}
+
+/** Relee, o se cuelga de la lectura que ya iba en camino */
+function releer(entrada, leer) {
+  entrada.enVuelo ??= (async () => {
+    try {
+      const payload = { ...(await leer()), syncedAt: new Date().toISOString() }
+
+      entrada.at = Date.now()
+      entrada.payload = payload
+
+      return payload
+    } finally {
+      entrada.enVuelo = null
+    }
+  })()
+
+  return entrada.enVuelo
+}
+
+/**
+ * Sirve una lectura guardada y relee cuando ya está vieja.
+ *
+ * La primera vez —y con `force`, que es el botón «Actualizar»— se espera la
+ * lectura, porque no hay nada que mostrar mientras tanto. De ahí en adelante se
+ * responde con lo guardado, y si pasó de `CACHE_MS` se dispara la relectura por
+ * detrás. `stale` dice si lo que va es lo de antes mientras se relee.
+ */
+async function servirConCache(response, clave, leer, { force = false } = {}) {
+  const entrada = entradaDe(clave)
+
+  if (force || !entrada.payload) {
+    return sendJson(response, 200, {
+      ...(await releer(entrada, leer)),
+      fromCache: false,
+    })
+  }
+
+  const fresca = Date.now() - entrada.at < CACHE_MS
+
+  if (!fresca) {
+    // Quien pidió no espera esto. Si falla se queda lo de antes, que es mejor
+    // que una pantalla en blanco, y el siguiente sondeo lo vuelve a intentar
+    releer(entrada, leer).catch((cause) => {
+      console.warn(`[api] No se pudo releer «${clave}»: ${cause.message}`)
+    })
+  }
+
+  sendJson(response, 200, {
+    ...entrada.payload,
+    fromCache: true,
+    stale: !fresca,
+  })
+}
+
+/** Lo guardado deja de valer: la próxima lectura vuelve a preguntar */
+function invalidar(clave) {
+  cachés.delete(clave)
+}
 
 /** Ejecuta las tareas de a pocas, para no chocar con el límite de Graph */
 async function runPooled(items, worker, size) {
@@ -72,74 +167,75 @@ async function runPooled(items, worker, size) {
 }
 
 async function handleFolders(response, { force }) {
-  if (!force && cache.payload && Date.now() - cache.at < CACHE_MS) {
-    return sendJson(response, 200, { ...cache.payload, fromCache: true })
-  }
-
-  const results = await runPooled(
-    folders,
-    (folder) => listFolderFiles(folder.drivePath),
-    MAX_PARALELO,
-  )
-
-  const payload = {
-    folders: folders.map((folder, index) => {
-      const result = results[index]
+  return servirConCache(
+    response,
+    'folders',
+    async () => {
+      const results = await runPooled(
+        folders,
+        (folder) => listFolderFiles(folder.drivePath),
+        MAX_PARALELO,
+      )
 
       return {
-        ...folder,
-        files: result.status === 'fulfilled' ? result.value : [],
-        error:
-          result.status === 'rejected'
-            ? (result.reason?.message ?? 'No se pudo leer la carpeta.')
-            : null,
+        folders: folders.map((folder, index) => {
+          const result = results[index]
+
+          return {
+            ...folder,
+            files: result.status === 'fulfilled' ? result.value : [],
+            error:
+              result.status === 'rejected'
+                ? (result.reason?.message ?? 'No se pudo leer la carpeta.')
+                : null,
+          }
+        }),
       }
-    }),
-    syncedAt: new Date().toISOString(),
-  }
-
-  cache = { at: Date.now(), payload }
-
-  sendJson(response, 200, { ...payload, fromCache: false })
+    },
+    { force },
+  )
 }
 
-/** Caché aparte de la de los canales: son carpetas distintas */
-let flatCache = { at: 0, payload: null }
+/**
+ * Los chats de Wasapi, guardados por día.
+ *
+ * Leer un día cuesta varias llamadas —los chats por páginas, el tablero entero
+ * del embudo y, para los que el tablero no cubra, una búsqueda por contacto—,
+ * y en total son unos doce segundos. Por eso la clave lleva la fecha y por eso
+ * el día de hoy se relee por detrás mientras la pantalla ve lo anterior.
+ */
+async function handleWasapiChats(response, { date, force }) {
+  return servirConCache(response, `wasapi:${date}`, () => listDayChats(date), {
+    force,
+  })
+}
 
 /**
  * Archivos de la carpeta de bases planas, que es de donde RPA Excel toma lo
- * que divide y lo que une.
+ * que divide y lo que une. Va aparte de la de los canales: son carpetas
+ * distintas.
  */
 async function handleFlatBase(response, { force }) {
-  if (!force && flatCache.payload && Date.now() - flatCache.at < CACHE_MS) {
-    return sendJson(response, 200, { ...flatCache.payload, fromCache: true })
-  }
-
-  const payload = {
-    name: 'Base Plana',
-    url: FLAT_BASE_URL,
-    files: await listFolderFiles(FLAT_BASE_PATH),
-    syncedAt: new Date().toISOString(),
-  }
-
-  flatCache = { at: Date.now(), payload }
-
-  sendJson(response, 200, { ...payload, fromCache: false })
+  return servirConCache(
+    response,
+    'base-plana',
+    async () => ({
+      name: 'Base Plana',
+      url: FLAT_BASE_URL,
+      files: await listFolderFiles(FLAT_BASE_PATH),
+    }),
+    { force },
+  )
 }
 
-/** Las cargas de OCM cambian poco: se guardan como las carpetas */
-let ocmCache = { at: 0, payload: null }
-
+/** Las cargas de OCM, guardadas como las carpetas */
 async function handleOcmLoads(response, { force }) {
-  if (!force && ocmCache.payload && Date.now() - ocmCache.at < CACHE_MS) {
-    return sendJson(response, 200, { ...ocmCache.payload, fromCache: true })
-  }
-
-  const payload = { loads: await listLoads(), syncedAt: new Date().toISOString() }
-
-  ocmCache = { at: Date.now(), payload }
-
-  sendJson(response, 200, { ...payload, fromCache: false })
+  return servirConCache(
+    response,
+    'ocm-loads',
+    async () => ({ loads: await listLoads() }),
+    { force },
+  )
 }
 
 /**
@@ -216,7 +312,7 @@ async function readBody(request, max = 60 * 1024 * 1024) {
  *
  * Al subir algo cambia lo que hay en SharePoint, así que se vacía la caché:
  * el siguiente /api/folders vuelve a preguntarle a Graph y el lote aparece
- * en la tabla sin tener que esperar el minuto.
+ * en la tabla de una, sin esperar a que caduque ni a que la relea el sondeo.
  */
 async function handleUpload(request, response, itemId, name) {
   if (!name) {
@@ -227,8 +323,8 @@ async function handleUpload(request, response, itemId, name) {
 
   const item = await uploadBesideItem(itemId, name, buffer)
 
-  cache = { at: 0, payload: null }
-  flatCache = { at: 0, payload: null }
+  invalidar('folders')
+  invalidar('base-plana')
 
   sendJson(response, 201, {
     id: item?.id ?? null,
@@ -266,6 +362,9 @@ const server = createServer(async (request, response) => {
         ocm: { missing: checkOcmConfig() },
         // Y Inalambria: sin llave los SMS quedan con la hora del marcado
         inalambria: { missing: checkInalambriaConfig() },
+        // Wasapi también es opcional: sin token el módulo de chats avisa y el
+        // resto de la aplicación sigue igual
+        wasapi: { missing: checkWasapiConfig() },
       })
     }
 
@@ -290,6 +389,14 @@ const server = createServer(async (request, response) => {
         200,
         await getSmsSendDetail(decodeURIComponent(smsDetailMatch[1])),
       )
+    }
+
+    // Los chats de Wasapi de un día, cada uno con su dato del embudo
+    if (url.pathname === '/api/wasapi/chats') {
+      return await handleWasapiChats(response, {
+        date: url.searchParams.get('date') ?? wasapiToday(),
+        force: url.searchParams.get('force') === '1',
+      })
     }
 
     if (url.pathname === '/api/ocm/loads') {

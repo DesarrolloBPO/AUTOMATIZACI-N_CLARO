@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { fetchOcmLoads } from '../services/ocm'
 import type { OcmLoad } from '../services/ocm'
+import { useAutoRefresh } from './useAutoRefresh'
 
 export type OcmStatus = 'loading' | 'ready' | 'error'
 
@@ -58,6 +59,18 @@ export function useOcmLoads(): OcmLoadsData {
   useEffect(() => {
     void load()
   }, [load])
+
+  /**
+   * La lista se mantiene sola: una carga que acaba de terminar en el marcador
+   * tiene que aparecer sin recargar la página. Solo sondea mientras
+   * Tipificaciones esté abierto, que es donde vive este hook.
+   */
+  useAutoRefresh(
+    useCallback(() => {
+      void load()
+    }, [load]),
+    { enabled: true },
+  )
 
   return { status, error, loads, lastSync, refresh: load }
 }

@@ -76,8 +76,9 @@ GET /drives/{driveId}/items/{itemId}/content              → contenido
 - **Throttling**: leer las 8 carpetas en paralelo hace que Graph rechace
   varias con 429. Se leen de a 2 (`MAX_PARALELO`) y se reintenta respetando
   `Retry-After`.
-- **Caché**: el resultado se guarda 60 segundos (`API_CACHE_MS`). El botón
-  Actualizar pide `?force=1` para saltárselo.
+- **Caché**: el resultado se guarda 10 segundos (`API_CACHE_MS`). El botón
+  Actualizar pide `?force=1` para saltárselo. La caché es del servidor, así que
+  diez pestañas abiertas siguen siendo una sola lectura de Graph.
 
 ### De archivo a envío
 
@@ -92,6 +93,41 @@ GET /drives/{driveId}/items/{itemId}/content              → contenido
 | Cantidad | Filas del archivo. Se cuenta al marcarlo como listo, que es cuando la app descarga y lee el Excel |
 
 Mientras no haya conexión, la app muestra los datos de ejemplo de `src/data/sends.ts`.
+
+## Cómo se pone al día la pantalla
+
+Todos los módulos se mantienen solos: **cada 15 segundos** (`VITE_REFRESH_MS`,
+en `useAutoRefresh`) y también al volver a la pestaña, que es cuando alguien
+quiere ver lo de ahora. En segundo plano no sondean: no tiene sentido leer para
+nadie. Y la lectura de fondo no anuncia que está leyendo —solo la primera y el
+botón «Actualizar» lo hacen—, para que la pantalla no parpadee cada quince
+segundos.
+
+| Módulo | Qué relee |
+| --- | --- |
+| Dashboard | Las 8 carpetas de SharePoint, y con ellas el cruce contra RealBot e Inalambria |
+| Wasapi | Los chats del día y su dato. Solo si el día que se mira es **hoy**: los pasados ya no cambian |
+| Tipificaciones | Las cargas de OCM |
+| RPA Excel | La carpeta de bases planas |
+
+### La API responde ya y se pone al día por detrás
+
+Sondear rápido no puede significar esperar en cada sondeo: leer un día de
+Wasapi cuesta unos **doce segundos** —el tablero del embudo, `/v3/…/stages`, se
+lleva catorce él solo— y si cada vuelta esperara la lectura, la pantalla viviría
+cargando.
+
+Por eso `servirConCache()` en `server/index.mjs` responde con lo último que
+sabe y, si ya pasó de `API_CACHE_MS`, **dispara la relectura sin hacer esperar a
+nadie**: el sondeo siguiente recibe lo nuevo. La respuesta lo dice en `stale`.
+
+De una misma clave se lee **una sola vez a la vez**: diez pestañas abiertas, o
+el sondeo pisándose con «Actualizar», comparten esa lectura en lugar de
+disparar diez contra Graph o contra Wasapi.
+
+Las claves son `folders`, `base-plana`, `ocm-loads` y `wasapi:<fecha>`. Subir un
+archivo invalida `folders` y `base-plana` a mano, para que el lote aparezca de
+una y no cuando toque el sondeo.
 
 ## Seguimiento
 
@@ -363,30 +399,43 @@ mezclar —una carga y un Excel del equipo cuentan como un solo conjunto de
 registros, igual que dos lotes de la misma base—, y cada archivo de la lista
 lleva de dónde salió.
 
-### El protocolo, que no es el de siempre
+### El protocolo, que tiene dos caras
 
-Todo el API de OCM va por un único POST, y con tres rarezas:
+Todo cuelga de `/OCMAPI/DEV`, pero se pide de dos maneras distintas.
+
+**Las listas del panel** son REST de toda la vida, y así se leen las cargas:
 
 ```
-POST https://winbpoglobal.ocmsoft.net:8462/OCMAPI/DEV/Select
-authorization: Bearer <JWT de sesión>
-content-type: text/plain
-cuerpo: gzip de {"data": [consulta, …parámetros]}
+GET https://winbpoglobal.ocmsoft.net:8462/OCMAPI/DEV/conn/data/loads?skip=0&take=100000
+Authorization: Bearer <JWT de sesión>
+
+→ { "data": [ … ], "totalCount": 0 }
+```
+
+Sin `take` devuelve solo las primeras cien. `totalCount` llega en cero: no se
+puede usar para paginar, por eso se piden todas de una (hoy son unas 819).
+
+**Lo demás** va por POST a una ruta con nombre, con el cuerpo comprimido. Así
+se leen los registros de una carga:
+
+```
+POST https://winbpoglobal.ocmsoft.net:8462/OCMAPI/DEV/Loads/GetDataByLoad
+Authorization: Bearer <JWT de sesión>
+Content-Type: text/plain
+cuerpo: gzip de {"skilldef": …, "idload": …, "limit": 1000, "offset": 0}
 
 → gzip de un JSON
 ```
 
-1. **El cuerpo va comprimido**, con `Content-Type: text/plain`. La respuesta
-   viene igual: gzip de un JSON.
-2. **La consulta es opaca.** `data[0]` no es SQL ni el nombre de un método: es
-   una cadena cifrada que el servidor de OCM sabe traducir a la consulta que
-   toca. El panel las trae dentro de su propio código, así que en
-   `server/ocm.mjs` van **copiadas tal cual**. No se pueden inventar ni
-   modificar; si OCM cambia su panel habría que volver a copiarlas.
-3. **El resto de `data` son los parámetros**, en orden.
-
 El AES que se ve en el panel es solo para guardar cosas en el `localStorage` del
 navegador. El API no lo usa.
+
+> **Agosto de 2026: el panel cambió y se llevó el protocolo viejo.** Antes todo
+> era un único `POST /OCMAPI/DEV/Select` cuyo `data[0]` era una consulta
+> cifrada, copiada del código del panel. Ese endpoint ya no existe —responde
+> `404 - File Does Not Exists`— y con él se fueron las consultas copiadas. Si el
+> panel vuelve a cambiar, las rutas nuevas salen igual que salieron estas: del
+> bundle de `/ocmadmin/assets`, donde cada pantalla dice a qué ruta le pega.
 
 ### ⚠️ Las cabeceras van con mayúsculas, y no es un detalle
 
@@ -402,6 +451,10 @@ El estándar HTTP dice que los nombres de cabecera **no** distinguen mayúsculas
 así que `fetch` las pasa todas a minúscula y no hay forma de evitarlo. Por eso
 `server/ocm.mjs` usa `node:https` y no `fetch`: manda los nombres tal como se
 escriban. Chrome y `curl` funcionan por lo mismo, las mandan capitalizadas.
+
+Esto vale para los POST comprimidos. Las listas REST (`/conn/…`) no son tan
+tiquismiquis: aceptan la cabecera en minúscula, así que esas sí se piden con
+`fetch`, que además ahorra descomprimir a mano.
 
 Dos cosas más que costaron encontrarse:
 
@@ -478,6 +531,177 @@ esa visita el POST llegaría sin sesión que autenticar.
 `OCM_TOKEN` sigue existiendo como salida de emergencia para no guardar
 credenciales, pero hay que estar copiándolo a mano.
 
+## Wasapi: el dato de cada chat
+
+De los SMS y los WhatsApp que salen sale gente que contesta, y esa gente la
+atiende la operación en **Wasapi**. La pregunta de siempre —cuántos quedaron
+interesados hoy, cuántos fueron venta— se respondía entrando chat por chat al
+panel. El módulo «Wasapi» la responde de una: los chats del día, cada uno con
+su dato, filtrables y con descarga a Excel.
+
+### Qué es el «dato»
+
+La etapa del **embudo**. Wasapi tiene un tablero tipo kanban por línea de
+WhatsApp —en esta cuenta, «Embudo claro»— con una columna por etapa:
+
+```
+Contacto · Efectivo · util · Interesado · Venta Cantada · Cierre perdido
+```
+
+Cuando el asesor arrastra el chat a una columna, esa etapa es la que aparece en
+el panel encima del nombre del contacto. El chat que nadie movió no está en el
+embudo: ese es el que aquí sale **En blanco**.
+
+No es lo mismo que las **etiquetas**, que son otra cosa y conviven con esto
+(Cliente, Comercial, Seguimiento, Venta potencial…). Las etiquetas también
+llegan y se ven debajo del nombre, pero el filtro es por etapa.
+
+### Las dos líneas
+
+La cuenta tiene **dos números** de WhatsApp y cada uno es una campaña: **OUT** y
+**Recuperaciones**, las mismas de las carpetas de SharePoint. Cada conversación
+dice por cuál entró en `from_id`, que es el id de la línea, así que se lee la
+lista de líneas para ponerles nombre:
+
+```
+GET /v1/whatsapp-numbers
+    → id, display_name, phone_number de cada línea
+```
+
+Los nombres los pone `WASAPI_LINES`, emparejando por número:
+
+```
+WASAPI_LINES=OUT:573138424338,RECU:573102510887
+```
+
+Hace falta porque en Wasapi las dos se llaman igual —«Global Net Solutions»— y
+por el nombre no se distinguen. Con eso, la pantalla filtra por campaña y la
+columna «Campaña» dice de cuál es cada chat.
+
+El filtro ofrece **las dos líneas siempre**, aunque ese día solo hayan entrado
+chats por una: el número se escoge antes de saber qué trajo el día, y la que no
+trajo nada sale con su cero, apagada. Antes se armaba con las líneas que
+tuvieran chats y en un día de una sola campaña el filtro desaparecía.
+
+El **embudo**, en cambio, es uno solo para las dos campañas: hoy existe «Embudo
+claro», que cuelga de una de las dos líneas, pero se le mueven contactos de las
+dos. Está comprobado con los chats de un día: hay leads de la línea que no es la
+suya. O sea que el dato no depende de por cuál número entró el chat, sino de si
+alguien lo movió en el tablero.
+
+Si algún día se quisieran embudos separados por campaña, habría que crearlos en
+Wasapi y leer los dos aquí: `getFunnel()` hoy escoge uno.
+
+### De dónde sale
+
+Del API pública de Wasapi, `https://api-ws.wasapi.io/api`, con el token en
+`Authorization: Bearer`:
+
+```
+GET /v1/conversations?dates=YYYY-MM-DD,YYYY-MM-DD&per_page=50&all_agents=true
+    → los chats del día: contacto, último mensaje, estado, agente, etiquetas.
+      Pagina por cursor (`pagination.next_cursor`, `has_more`).
+
+GET /v1/funnels
+    → los embudos con sus etapas, para saber cuáles son y en qué orden van.
+```
+
+### El día no es el de Wasapi
+
+Ese `dates` es un rango de **días de UTC**, y las horas de los chats también
+vienen en UTC. El día de la operación no es ese: el 20/08 de Bogotá empieza el
+20 a las 05:00 UTC y termina el 21 a las 04:59. Pedirle a Wasapi el 20/08 pelado
+devolvía los chats desde las 7 de la noche del 19 —que es lo que se veía de más
+en el módulo— y dejaba fuera los que entraran después de las 7 de la noche del
+20.
+
+Así que `listConversations()` traduce el día: pide los días de UTC que lo cubren
+—dos, con Bogotá— y descarta por `created_at` lo que caiga fuera. La zona la
+pone `WASAPI_TIMEZONE`, que por defecto es `America/Bogota`.
+
+Ninguna de las dos dice **en qué etapa** está cada chat, que es justo el dato.
+Para eso hay dos caminos y `server/wasapi.mjs` usa los dos, en este orden:
+
+1. **El tablero entero, de una llamada.** Es lo que pide el propio panel:
+
+   ```
+   GET /v3/funnel/{uuid}/stages?perPage=200
+       → cada etapa con sus leads: contacto, último mensaje y fechas
+   ```
+
+   Con eso se arma el mapa teléfono → etapa de un tirón. Es un endpoint
+   interno, no documentado: si Wasapi lo cambia o el token no lo acepta, se cae
+   solo al siguiente camino y no se rompe nada.
+
+2. **Uno por uno**, con el endpoint documentado, para los chats que el tablero
+   no cubrió —porque una etapa traía más leads de los que caben en una página,
+   o porque el tablero no respondió—:
+
+   ```
+   GET /v1/funnels/contacts/search?phone=573001234567
+       → el lead con su `stage`
+   ```
+
+   Cuesta una llamada por contacto, así que va de a cuatro a la vez, con tope
+   (`WASAPI_MAX_LOOKUPS`) y guardando lo que responda —incluido «no está en el
+   embudo»—. Lo que quede sin comprobar por el tope se avisa en la pantalla, en
+   vez de darlo por «en blanco» sin saberlo.
+
+La lectura va **sin** el filtro `status`, a propósito: entran los abiertos, los
+que están en espera y los cerrados. El requerimiento decía que el dato solo se
+ve en los cerrados, pero en los datos reales hay chats abiertos con etapa —los
+mueven en el tablero sin cerrar la conversación—, así que dejarlos fuera sería
+perder gestión del día. La pantalla los cuenta por separado y deja filtrar por
+estado si se quiere ver solo lo cerrado.
+
+Los teléfonos se comparan sin el 57 del país, igual que en el resto de la
+aplicación: la conversación trae `wa_id` (573001234567) y el contacto trae
+`country_code` y `phone` por separado.
+
+### Cómo se autentica
+
+En `WASAPI_TOKEN` va un `Bearer`, y sirve cualquiera de estos dos:
+
+**La llave de API.** Es la buena: no vence. Se saca en `api-docs.wasapi.io` con
+«Get API Key», que manda un enlace al correo de la cuenta de Wasapi. Eso es lo
+único incómodo: hay que poder abrir ese correo, que suele ser el de la empresa
+y no el de quien está montando esto. Normalmente la saca quien administra la
+cuenta y la entrega una vez.
+
+**La sesión del panel.** Para cuando no se puede llegar a ese correo. Es lo
+mismo que se hace con RealBot: con el panel abierto, F12 → Application →
+Cookies → `app.wasapi.io` → `auth.token`, y se copia el valor completo. Wasapi
+la guarda con el `Bearer ` puesto y codificada (`Bearer%20eyJ…`); da igual, el
+servidor la limpia sola —también si viniera envuelta en un JSON—.
+
+Esta **vence**. Cuando lo haga, el módulo no se queda en un 401 mudo: dice que
+la sesión venció y que hay que volver a copiarla. A diferencia de Inalambria,
+aquí no se renueva sola: Wasapi no publica un refresh que se pueda usar desde
+fuera del panel.
+
+Las dos van al mismo host y con la misma cabecera, así que el código es el
+mismo; lo único que cambia es cuánto duran. Solo las lee el servidor: dan
+acceso a toda la cuenta de Wasapi, así que van con el mismo cuidado que una
+contraseña.
+
+Si algún día ese token no alcanzara para el endpoint del tablero (el `/v3/`),
+no pasa nada: el módulo sigue funcionando por el camino de uno en uno, solo que
+más lento el primer día. Se nota en la consola de la API, que lo avisa.
+
+### La lectura se guarda por día
+
+Leer un día cuesta varias llamadas, así que el resultado se guarda por fecha los
+mismos segundos que el resto (`API_CACHE_MS`). El día de hoy cambia mientras la
+operación trabaja, y por eso se relee solo cada 15 segundos; «Actualizar» pide
+además la lectura sin caché.
+
+Dos cosas más se guardan aparte, y las dos **caducan** justamente porque la
+pantalla lee sola: la etapa que se buscó contacto por contacto
+(`WASAPI_STAGE_CACHE_MS`, 2 minutos) y lo que casi nunca cambia —el embudo con
+sus etapas y las líneas de la cuenta— (`WASAPI_ACCOUNT_CACHE_MS`, 10 minutos).
+Sin eso, un chat que quedó en blanco a las 8 seguiría saliendo en blanco toda la
+mañana aunque el asesor ya lo hubiera movido en el tablero.
+
 ## Cómo se corre
 
 ```
@@ -499,7 +723,10 @@ En `.env` (que **no** se sube al repo):
 | `AZURE_CLIENT_ID` | Registro de la aplicación |
 | `AZURE_CLIENT_SECRET` | Secreto del registro. **Solo lo lee el servidor** |
 | `API_PORT` | Puerto de la API, 3001 por defecto |
-| `API_CACHE_MS` | Cuánto se cachea la lectura de carpetas, 60000 por defecto |
+| `API_CACHE_MS` | Cuánto se cachea cada lectura del servidor —carpetas, chats de Wasapi, cargas de OCM—, 10000 por defecto. Tiene que quedar por debajo de `VITE_REFRESH_MS` |
+| `VITE_REFRESH_MS` | Cada cuánto se pone al día la pantalla sola, 15000 por defecto |
+| `WASAPI_STAGE_CACHE_MS` | Cuánto vale la etapa buscada contacto por contacto, 120000 por defecto |
+| `WASAPI_ACCOUNT_CACHE_MS` | Cuánto valen el embudo y las líneas de la cuenta, 600000 por defecto |
 | `REALBOT_TOKEN` | JWT de sesión de RealBot. **Solo lo lee el servidor**. Sin él la app funciona, pero sin hora real de WhatsApp |
 | `REALBOT_API_URL` | Base del API de RealBot, `https://control.realbotia.com/api` por defecto |
 | `REALBOT_TIMEZONE` | Zona con la que se convierten las horas, `America/Bogota` por defecto |
@@ -509,11 +736,18 @@ En `.env` (que **no** se sube al repo):
 | `REALBOT_EXPORT_CACHE_MS` | Cuánto se guarda un export de conversaciones ya bajado, 600000 por defecto |
 | `OCM_USER`, `OCM_PASSWORD` | Usuario del panel de OCM con el que el servidor entra solo a sacar sus tokens. **Solo los lee el servidor**. Sin ellos Tipificaciones sigue aceptando archivos del equipo, pero no muestra las cargas |
 | `OCM_API_URL` | Base del API de OCM, `https://winbpoglobal.ocmsoft.net:8462` por defecto |
-| `OCM_PANEL_URL` | Base del panel, de donde salen los tokens, `https://winbpoglobal.ocmsoft.net/ocmadmin` por defecto |
+| `OCM_PANEL_URL` | Base del panel, de donde salen los tokens, `https://winbpoglobal.ocmsoft.net:8462/ocmadmin` por defecto |
 | `OCM_TOKEN` | Salida de emergencia: el JWT copiado a mano del panel. Solo se usa si no hay `OCM_USER` ni `OCM_PASSWORD`, y hay que estar copiándolo |
 | `INALAMBRIA_TOKEN` | Llave del API de Inalambria (`sk_live_…`), con permiso «Leer Historial». **Solo la lee el servidor**. Sin ella los SMS quedan con la hora del marcado |
 | `INALAMBRIA_API_URL` | Base del API de Inalambria, `https://api.inalambria.express/v1` por defecto |
 | `INALAMBRIA_TIMEZONE` | Zona con la que se convierten las horas, `America/Bogota` por defecto |
+| `WASAPI_TOKEN` | Token de Wasapi: la llave de «Get API Key» de api-docs.wasapi.io, o la cookie `auth.token` del panel si no se puede llegar al correo de la cuenta. **Solo lo lee el servidor**. Sin él el módulo de Wasapi avisa y el resto de la app sigue igual |
+| `WASAPI_FUNNEL` | Cuál embudo se lee: su uuid o su nombre. Vacío toma el principal de la cuenta |
+| `WASAPI_LINES` | Cómo se llama cada línea, por número: `OUT:573138424338,RECU:573102510887`. En Wasapi las dos se llaman igual, así que sin esto no se distinguen |
+| `WASAPI_API_URL` | Base del API de Wasapi, `https://api-ws.wasapi.io/api` por defecto |
+| `WASAPI_TIMEZONE` | Zona en la que se cuenta el día, `America/Bogota` por defecto. Wasapi filtra por día de UTC: sin esto el día de hoy arrancaría a las 7 de la noche de ayer |
+| `WASAPI_MAX_CHATS` | Tope de chats que se leen de un día, 500 por defecto |
+| `WASAPI_MAX_LOOKUPS` | Tope de contactos que se buscan uno por uno en el embudo, 120 por defecto |
 
 El registro necesita permisos de **aplicación** (no delegados) de Microsoft
 Graph con consentimiento de administrador. Los que ya tiene son
@@ -565,8 +799,15 @@ https://app.realbotia.com/dashboard/default
 
 
 OCM:
-https://winbpoglobal.ocmsoft.net/ocmadmin
+https://winbpoglobal.ocmsoft.net:8462/ocmadmin
 
 
 SMS:
 https://app.inalambria.express/co
+
+Wasapi:
+https://app.wasapi.io/chat?contact_uuid=573103889406&from_id=21432
+
+TEXTO DE REQUERIMIENTO:
+
+Implementar wasapi para que lea chats de ese dia (estos son pasaron agente, me de el dato de cada chat, ya sea efectivo, venta cantada, interesados o en blanco(Este dato solo aparece en chat cerrados en la parte superior del nombre)) Me los de en una lista que pueda filtrar para sacar cada dato, puede ser un modulo, o una seccion en el dashboard, tu decides.

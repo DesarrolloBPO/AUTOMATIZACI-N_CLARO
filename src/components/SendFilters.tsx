@@ -21,9 +21,30 @@ interface SendFiltersProps {
  * quedaba invisible.
  */
 const fieldClass =
-  'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 bg-white outline-none focus:ring-2 focus:ring-blue-500'
+  'border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 bg-white outline-none focus:ring-2 focus:ring-blue-500'
+
+/** Los dos días van estrechos: un input de fecha no necesita más ancho */
+const dateClass =
+  'border border-slate-300 rounded-lg px-2 py-1.5 text-sm text-slate-900 bg-white outline-none focus:ring-2 focus:ring-blue-500 w-[132px]'
 
 const labelClass = 'block text-sm font-medium text-slate-700 mb-2'
+
+/**
+ * El día de hoy, y el de hace N días, en formato yyyy-mm-dd.
+ *
+ * Se arma con getFullYear/getMonth/getDate —la hora del equipo— y no con
+ * toISOString: por UTC, «hoy» se correría al día siguiente desde las 7 de la
+ * noche en Colombia y los atajos traerían el día equivocado.
+ */
+function hace(dias: number) {
+  const date = new Date()
+
+  date.setDate(date.getDate() - dias)
+
+  const pad = (value: number) => String(value).padStart(2, '0')
+
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
 
 /**
  * Panel de filtros. Va dentro de la tarjeta de envíos registrados, así que no
@@ -59,6 +80,20 @@ function SendFilters({
         ? filters.channels[0]
         : `${filters.channels.length} canales`
 
+  /** Los rangos que se miran casi siempre, sin abrir el calendario */
+  const presets = [
+    { label: 'Hoy', from: hace(0), to: hace(0) },
+    { label: 'Ayer', from: hace(1), to: hace(1) },
+    { label: 'Últimos 7 días', from: hace(6), to: hace(0) },
+  ]
+
+  /** Volver a pulsar el atajo que ya está puesto quita el rango */
+  const applyPreset = (from: string, to: string) => {
+    const active = filters.dateFrom === from && filters.dateTo === to
+
+    onChange(active ? { dateFrom: '', dateTo: '' } : { dateFrom: from, dateTo: to })
+  }
+
   return (
     <div className="border-b border-slate-200 bg-slate-50">
 
@@ -91,10 +126,10 @@ function SendFilters({
       </div>
 
       {isOpen && (
-        <div className="px-5 pb-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="px-5 pb-5 flex flex-wrap items-end gap-4">
 
           {/* Canal, varios a la vez */}
-          <div>
+          <div className="w-full sm:w-52">
             <label className={labelClass}>
               Canal
             </label>
@@ -103,7 +138,7 @@ function SendFilters({
               <button
                 onClick={() => setChannelsOpen((previous) => !previous)}
                 title="Elige uno o varios canales"
-                className={`${fieldClass} flex items-center justify-between gap-2 text-left`}
+                className={`${fieldClass} w-full flex items-center justify-between gap-2 text-left`}
               >
                 <span className="truncate">
                   {channelsLabel}
@@ -154,7 +189,7 @@ function SendFilters({
           </div>
 
           {/* Grupo */}
-          <div>
+          <div className="w-full sm:w-52">
             <label className={labelClass}>
               Grupo
             </label>
@@ -162,7 +197,7 @@ function SendFilters({
             <select
               value={filters.group}
               onChange={(event) => onChange({ group: event.target.value })}
-              className={fieldClass}
+              className={`${fieldClass} w-full`}
             >
               <option value="Todos">Todos</option>
 
@@ -174,33 +209,54 @@ function SendFilters({
             </select>
           </div>
 
-          {/* Rango de fechas */}
+          {/* Rango de fechas: los dos días juntos, que ocupan poco */}
           <div>
             <label className={labelClass}>
-              Desde
+              Fecha
             </label>
 
-            <input
-              type="date"
-              value={filters.dateFrom}
-              max={filters.dateTo || undefined}
-              onChange={(event) => onChange({ dateFrom: event.target.value })}
-              className={fieldClass}
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={filters.dateFrom}
+                max={filters.dateTo || undefined}
+                title="Desde"
+                onChange={(event) => onChange({ dateFrom: event.target.value })}
+                className={dateClass}
+              />
+
+              <span className="text-sm text-slate-400">–</span>
+
+              <input
+                type="date"
+                value={filters.dateTo}
+                min={filters.dateFrom || undefined}
+                title="Hasta"
+                onChange={(event) => onChange({ dateTo: event.target.value })}
+                className={dateClass}
+              />
+            </div>
           </div>
 
-          <div>
-            <label className={labelClass}>
-              Hasta
-            </label>
+          {/* Atajos de fecha, los mismos que en Novedades */}
+          <div className="flex items-center gap-2">
+            {presets.map(({ label, from, to }) => {
+              const active = filters.dateFrom === from && filters.dateTo === to
 
-            <input
-              type="date"
-              value={filters.dateTo}
-              min={filters.dateFrom || undefined}
-              onChange={(event) => onChange({ dateTo: event.target.value })}
-              className={fieldClass}
-            />
+              return (
+                <button
+                  key={label}
+                  onClick={() => applyPreset(from, to)}
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                    active
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              )
+            })}
           </div>
 
         </div>

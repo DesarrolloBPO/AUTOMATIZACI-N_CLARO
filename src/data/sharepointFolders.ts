@@ -86,6 +86,9 @@ export const groupLabels: Record<FolderGroup, string> = {
   OUT: 'OUT Hogar',
 }
 
+/** La carpeta que contiene todo: Base Enviada a Operación */
+export const BASE_FOLDER_URL = buildFolderUrl(BASE_PATH)
+
 /** Carpetas contenedoras: Base Enviada a Operación / <grupo> */
 export const groupFolderUrls: Record<FolderGroup, string> =
   Object.fromEntries(

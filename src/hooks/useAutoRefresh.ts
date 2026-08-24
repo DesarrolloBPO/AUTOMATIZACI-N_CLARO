@@ -3,12 +3,17 @@ import { useEffect, useRef } from 'react'
 /**
  * Cada cuánto se vuelve a pedir la lectura, en milisegundos.
  *
- * Va emparejado con la caché de la API (`API_CACHE_MS`, un minuto): dentro de
- * esa ventana la petición se responde con lo que ya está en memoria, así que
- * sondear más seguido no lee SharePoint más veces, solo gasta viajes al
- * servidor local.
+ * Va emparejado con la caché de la API (`API_CACHE_MS`), que es **más corta a
+ * propósito**: si las dos fueran iguales, un sondeo podría caer justo dentro de
+ * la ventana de la caché y lo nuevo tardaría hasta dos vueltas en aparecer. Con
+ * la caché por debajo, cada sondeo la encuentra vencida y relee de verdad, así
+ * que un envío que entra se ve en este intervalo o menos.
+ *
+ * Se puede mover sin tocar código con `VITE_REFRESH_MS` en el `.env`. Bajarlo
+ * mucho no hace daño —la caché de la API frena las lecturas de más— pero sí
+ * gasta viajes al servidor local para nada.
  */
-const DEFAULT_INTERVAL_MS = 60_000
+const DEFAULT_INTERVAL_MS = Number(import.meta.env.VITE_REFRESH_MS ?? 15_000)
 
 /**
  * Cuánto tiene que pasar para atender un regreso a la pestaña.
@@ -17,7 +22,7 @@ const DEFAULT_INTERVAL_MS = 60_000
  * alt-tabear seguido dispararía una ráfaga. Con esto, dos regresos seguidos
  * cuentan como uno.
  */
-const MIN_GAP_MS = 10_000
+const MIN_GAP_MS = 3_000
 
 interface Options {
   enabled: boolean
@@ -27,9 +32,13 @@ interface Options {
 /**
  * Mantiene la pantalla al día sola, sin que nadie toque «Actualizar».
  *
- * Sondea cada minuto, se calla mientras la pestaña está en segundo plano —no
- * tiene sentido leer para nadie— y lee de inmediato al volver a ella, que es
- * cuando el usuario quiere ver lo de ahora.
+ * Sondea cada pocos segundos, se calla mientras la pestaña está en segundo
+ * plano —no tiene sentido leer para nadie— y lee de inmediato al volver a ella,
+ * que es cuando el usuario quiere ver lo de ahora.
+ *
+ * Lo usan todos los módulos que miran algo vivo: el panel, los chats de Wasapi,
+ * las cargas de OCM y la carpeta de bases planas. La lectura de fondo va sin
+ * `force`, así que la caché de la API sigue mandando cuánto se lee de verdad.
  *
  * `refresh` puede cambiar en cada render sin reiniciar el temporizador: se lee
  * por referencia.

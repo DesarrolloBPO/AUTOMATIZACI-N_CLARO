@@ -550,8 +550,9 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
             <h2 className="font-semibold text-slate-800">Resumen</h2>
 
             <p className="text-sm text-slate-500 mt-1">
-              Lo mismo que va en la hoja «Resumen» del documento. Las filas de
-              los interesados van en rojo.
+              Todas las tipificaciones, con las de los interesados en rojo. En
+              el documento, la dinámica sale filtrada: solo las rojas y su
+              total.
             </p>
           </div>
 
