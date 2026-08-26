@@ -28,11 +28,13 @@
  *
  * → data[]: { id, createdAt, nMessages, isSent, isCancelled, type,
  *             scheduledAt, amount, queueState,
- *             deliverySummary: { delivered, failed, … } }
+ *             deliverySummary: { delivered, failed, cancelled,
+ *                                pending, other, traced, total } }
  * ```
  *
- * Trae más que el API público: `deliverySummary` separa los entregados de los
- * fallidos, así que el seguimiento queda con los que de verdad salieron.
+ * Trae más que el API público: `deliverySummary` reparte los mensajes del
+ * envío entre entregados, fallidos, cancelados y pendientes, así que el
+ * seguimiento queda con los que de verdad salieron.
  *
  * Es un endpoint interno, no documentado: si Inalambria lo cambia, hay que
  * ajustarlo aquí. Es el precio de no depender de que soporte abra el oficial.
@@ -425,10 +427,30 @@ function toSmsSend(row) {
   const total = Number(row.nMessages ?? 0)
   const sent = isSent(row)
 
-  // El panel sí separa entregados de fallidos; cuando todavía no hay resumen
-  // se asume que salió completo, que es lo que muestra la pantalla
-  const entregados = Number(row.deliverySummary?.delivered ?? (sent ? total : 0))
-  const fallidos = Number(row.deliverySummary?.failed ?? 0)
+  const resumen = row.deliverySummary ?? null
+
+  /**
+   * Los que salieron: los entregados **más los pendientes**.
+   *
+   * Un pendiente no es un mensaje que falló, es uno que salió y del que el
+   * operador todavía no reportó la entrega. Y no aparece por ningún lado: el
+   * envío de 250 del 25/08 traía `delivered: 246, pending: 4` y su detalle
+   * devolvía 246 destinatarios, así que al seguimiento iban 246 de una base de
+   * 250 —menos de lo que muestra el propio panel—. Contarlos con los
+   * entregados es lo que deja el archivo cuadrado con la base que salió.
+   *
+   * Los fallidos y los cancelados sí quedan fuera: esos no salieron.
+   *
+   * Cuando todavía no hay resumen se asume que salió completo, que es lo que
+   * muestra la pantalla.
+   */
+  const entregados = resumen
+    ? Number(resumen.delivered ?? 0) + Number(resumen.pending ?? 0)
+    : sent
+      ? total
+      : 0
+
+  const fallidos = Number(resumen?.failed ?? 0)
 
   return {
     jobId: String(row.id),
