@@ -1,3 +1,5 @@
+import FolderMenu from './FolderMenu'
+
 type HeaderProps = {
   darkMode: boolean
   toggleDarkMode: () => void
@@ -5,6 +7,10 @@ type HeaderProps = {
   unread: number
   /** Lleva al módulo de Novedades */
   onOpenNovedades: () => void
+  /** La carpeta de bases planas, para el menú de SharePoint */
+  basePlanaUrl?: string | null
+  /** El consolidado de «Activos OT», por lo mismo */
+  activosOtUrl?: string | null
 }
 
 /** Campana de los avisos, del mismo trazo que el sol y la luna */
@@ -67,6 +73,8 @@ function Header({
   toggleDarkMode,
   unread,
   onOpenNovedades,
+  basePlanaUrl,
+  activosOtUrl,
 }: HeaderProps) {
   return (
     <header
@@ -96,6 +104,15 @@ function Header({
       </div>
 
       <div className="flex items-center gap-4">
+
+        {/* Atajo a las carpetas de SharePoint. Va aquí y no dentro de un
+            módulo para tenerlo a mano en todos: el encabezado se pinta una
+            sola vez, por fuera de la página que esté abierta */}
+        <FolderMenu
+          darkMode={darkMode}
+          basePlanaUrl={basePlanaUrl}
+          activosOtUrl={activosOtUrl}
+        />
 
         {/* Campana: cuántos archivos entraron sin que nadie los mire */}
         <button

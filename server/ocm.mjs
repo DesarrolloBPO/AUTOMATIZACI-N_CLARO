@@ -12,21 +12,24 @@ import { gunzipSync, gzipSync } from 'node:zlib'
  * credenciales no pueden quedar expuestas, y el API vive en otro origen y otro
  * puerto (`…ocmsoft.net:8462`), que no habilita CORS para esta aplicación.
  *
- * ## El protocolo, que tiene dos caras
+ * ## El protocolo, que no es el de siempre
  *
- * Todo cuelga de `/OCMAPI/DEV`, pero se pide de dos maneras distintas:
+ * Todo va por un único POST a `/OCMAPI/DEV/Select`, y con tres rarezas:
  *
- * 1. **Las listas del panel** son REST de toda la vida: un GET a
- *    `/OCMAPI/DEV/conn/…` con `skip` y `take`, que responde el JSON
- *    `{ data, totalCount }` sin comprimir. Así se leen las cargas.
- * 2. **Lo demás** va por POST a una ruta con nombre —`/Loads/GetDataByLoad`—
- *    con el cuerpo comprimido: el gzip de un JSON, con
- *    `Content-Type: text/plain`. La respuesta viene igual, gzip de un JSON.
+ * 1. **El cuerpo va comprimido**: es el gzip de `{"data":[consulta, …params]}`,
+ *    con `Content-Type: text/plain`. La respuesta viene igual, gzip de un JSON.
+ * 2. **La consulta es opaca**: `data[0]` es una cadena cifrada que el servidor
+ *    de OCM sabe traducir a la consulta que toca. El panel las trae dentro de
+ *    su código, así que aquí van copiadas tal cual (ver QUERIES). No se pueden
+ *    inventar ni modificar: son constantes.
+ * 3. **El resto de `data` son los parámetros** de esa consulta, en orden.
  *
- * Hasta agosto de 2026 no había rutas con nombre: todo era un único POST a
- * `/OCMAPI/DEV/Select` con una consulta cifrada que se copiaba del panel. Ese
- * endpoint ya no existe —responde «404 - File Does Not Exists»— y las consultas
- * copiadas se fueron con él.
+ * En agosto de 2026 OCM se llevó esto a rutas con nombre —un GET a
+ * `/OCMAPI/DEV/conn/data/loads` y un POST a `/Loads/GetDataByLoad`— y el
+ * cliente se reescribió para seguirlas. **En agosto de 2026 dio marcha atrás**:
+ * esas rutas volvieron a responder 404 y el panel volvió a llamar a `/Select`,
+ * así que aquí se restauró el protocolo de antes. Si vuelve a cambiar, se ve en
+ * el tráfico del panel, en Data → Load Manager.
  *
  * El AES que usa el panel es solo para guardar cosas en el `localStorage` del
  * navegador; el API no lo usa.
@@ -69,18 +72,50 @@ const API_BASE = process.env.OCM_API_URL ?? 'https://winbpoglobal.ocmsoft.net:84
 /**
  * El panel, que es lo que da los tokens.
  *
- * Comparte host y puerto con el API —antes el panel iba por el puerto normal—,
- * pero cuelga de /ocmadmin y no de /OCMAPI, así que sigue siendo una base
- * aparte y no un sufijo de API_BASE.
+ * Va por el puerto normal. En agosto de 2026 se había mudado al 8462, el mismo
+ * del API, y desde entonces volvió: hoy `…ocmsoft.net:8462/ocmadmin` responde
+ * 404 y `…ocmsoft.net/ocmadmin` responde bien. Por eso es una base aparte y no
+ * un sufijo de API_BASE: ya no comparten ni puerto.
  */
 const PANEL_URL =
-  process.env.OCM_PANEL_URL ?? 'https://winbpoglobal.ocmsoft.net:8462/ocmadmin'
+  process.env.OCM_PANEL_URL ?? 'https://winbpoglobal.ocmsoft.net/ocmadmin'
 
 const USER = process.env.OCM_USER
 const PASSWORD = process.env.OCM_PASSWORD
 
 /** Token copiado a mano. Solo se usa si no hay usuario y contraseña */
 const STATIC_TOKEN = process.env.OCM_TOKEN?.trim()
+
+/**
+ * Consultas del panel de OCM, copiadas de su código tal cual.
+ *
+ * Son cadenas cifradas por OCM: el servidor las reconoce y ejecuta la consulta
+ * que representan. Si OCM cambia su panel puede que haya que volver a copiarlas
+ * (salen del bundle de `winbpoglobal.ocmsoft.net/ocmadmin`, en la pantalla
+ * Data → Load Manager).
+ */
+const QUERIES = {
+  /** Todas las cargas. Parámetros: [usuario] */
+  loads:
+    'FKUZQ9MoHUcDKUJQBDYdBxo3ljNnJS2SBd4qo7yXfvZo3m1zHe0AEemy2fhxcXBh4qYLGT9w4f10wu5hXPU6LM3mSc8yy' +
+    'HmxCmQQXgvfhRViBittNr8jtqiBt8qQrIfn5+i1BF1S1WPSUJfLJarmgT9SrjmUhs7qKmWiFR/B4z1OB29ltWkAdd9Uye' +
+    'JpAXuzbhMYCIlR74LbD8IMdFlFK+V7ARSga1gwFHpxsH9SWHM=',
+
+  /** Registros de una carga. Parámetros: [skilldef, idload, cuántos, desde] */
+  loadRecords:
+    'alSo/tgjYuupok4wx7VojsvvT0/xlVMF0FFVOO45PWjfkdbUSmCKq3lBWkZS0GcrG5rxYn/9w7WtDqQViEw4DBle9i3SK' +
+    'POA2LuO+6tPHYCODksjFAw+qwfOxy6v1CCoeUFaRlLQZysbmvFif/3DtWHif9FHYxxAGV72LdIo84DYu477q08dgI4OSy' +
+    'MUDD6rxxNXDq16wUt5QVpGUtBnKxua8WJ//cO1o23Qja87guwZXvYt0ijzgNi7jvurTx2ApATqUZoaHZAafLE0zQrC71V' +
+    'iLrNthfIVuBA5uzfFSeLcvLyabEqOoNMVg7Guv/ashlcd+jhMaze+JWTRSZ5+wDahFY/eT4BWfX0+zSlHcH1Nm/tmDW2E' +
+    'WoTedW79TcuXZ9GinnbvJQaZMLUZh/PdNjkeZz0SEmPcBKmhsgzlEIiD1VA6ZpUgbWj8sv5yow6l8mnQB3bjnyGONsNvc' +
+    'ToupMs3FYqagTJGj/bIvSecquYfLlkY7Qepj52lBVkmws5vy+9PT/GVUwUhPtimBm5rJfyWta3TM3+++PyGhAQg5n2Bfv' +
+    'L7AGGIb6cJB1zIRayfTk5QqX00tR+KkzetStmXXRle9i3SKPOA2LuO+6tPHYDqkCXswFLBOArN4tKEcse8eUFaRlLQZyu' +
+    'CHFE3fnfBX9Zmxz44bpNBFMieeyHwDwj+K7zg4N/yNh+jR2+43P8i8O+rorHwTWeU3SCq+Psc7nlBWkZS0GcrghxRN353' +
+    'wV+XoMJbTitkmH7GpoKz7XHoJ1ChMy8+UVDcvLyabEqOoBMg5EUA844XBKhkAhfQD6oPe74t5TMVFKcij3LOD1cULcgzW' +
+    'hUJGZ5w7futPdLxgydQoTMvPlFQ3Ly8mmxKjqBZjS2iRzuL4fbbxPsnzgG7GV72LdIo84DYu477q08dgBb8+6lSkMUtL6' +
+    'crhJa030KZMLUZh/PdNjkeZz0SEmPcyVRDKRnBtXMrwYoGvEqBa/oH3eQNBlD1IqmzmT+GdDKzUGbu0bey6ydQoTMvPlF' +
+    'Q3Ly8mmxKjqDlfOcofAGIvX1Cu+p50zqxavdORlsDSYoGEDWyhvd2zoBeKKAbCXAsZ4Q0C7OFjAM=',
+}
 
 /** Si hay con qué autenticarse: credenciales, o un token copiado a mano */
 export function checkOcmConfig() {
@@ -233,6 +268,11 @@ async function currentToken() {
   return token
 }
 
+/** El usuario con el que se consulta, que va dentro del propio token */
+function ocmUser(token) {
+  return String(claimsOf(token).user ?? '')
+}
+
 /**
  * Por qué OCM rechazó el token.
  *
@@ -314,19 +354,24 @@ function apiPost(path, token, body) {
 const CONTROL_CHARS = new RegExp('[\\u0000-\\u001F\\u007F]', 'g')
 
 /**
- * Un POST a una ruta con nombre del API, por ejemplo `/Loads/GetDataByLoad`.
+ * Una llamada al API, con su cuerpo comprimido y su respuesta ya leída.
  *
- * `payload` es el objeto que la ruta espera; va comprimido, que es como lo
- * manda el panel.
+ * `cuerpo` es una función del token porque los parámetros pueden llevarlo
+ * dentro —el usuario sale del propio JWT— y el token puede cambiar entre el
+ * primer intento y el reintento.
+ *
+ * Va aparte de `ocmSelect` porque no todo entra por `/Select`: la lista de
+ * campañas de la pantalla de informes tiene su propia ruta y comparte todo lo
+ * demás —la sesión, el gzip y el reintento cuando el token se muere—.
  */
-async function ocmPost(path, payload, reintento = false) {
+export async function ocmRequest(path, cuerpo, reintento = false) {
   const token = await currentToken()
 
   // El API espera text/plain aunque lo que va sea el gzip de un JSON
   const response = await apiPost(
-    `/OCMAPI/DEV${path}`,
+    path,
     token,
-    gzipSync(Buffer.from(JSON.stringify(payload))),
+    gzipSync(Buffer.from(JSON.stringify(cuerpo(token)))),
   )
 
   const raw = response.body
@@ -342,7 +387,7 @@ async function ocmPost(path, payload, reintento = false) {
       cookies = null
       session = { token: null, expiresAt: 0 }
 
-      return ocmPost(path, payload, true)
+      return ocmRequest(path, cuerpo, true)
     }
 
     let detail = null
@@ -385,49 +430,14 @@ async function ocmPost(path, payload, reintento = false) {
 }
 
 /**
- * Un GET a una de las listas del panel, bajo `/OCMAPI/DEV/conn`.
- *
- * Estas sí van por `fetch`: responden JSON sin comprimir y no les molesta que
- * la cabecera vaya en minúscula, que es lo que obliga a `node:https` en el
- * resto del cliente.
+ * Una consulta al API. `query` es una de las constantes de QUERIES —o una de
+ * las de `informes-ocm.mjs`, que son del mismo tipo: cadenas que el servidor de
+ * OCM sabe traducir a la consulta que representan.
  */
-async function ocmGet(path, reintento = false) {
-  const token = await currentToken()
-
-  const response = await fetch(`${API_BASE}/OCMAPI/DEV/conn${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-
-  if (response.status === 401) {
-    // Igual que en el POST: si el token se murió antes de tiempo, se entra otra
-    // vez al panel y se reintenta una sola vez
-    if (USER && PASSWORD && !reintento) {
-      cookies = null
-      session = { token: null, expiresAt: 0 }
-
-      return ocmGet(path, true)
-    }
-
-    throw rejectedTokenError(token, null)
-  }
-
-  if (!response.ok) {
-    const error = new Error(`OCM respondió ${response.status}`)
-    error.status = response.status
-
-    throw error
-  }
-
-  const body = await response.json().catch(() => null)
-
-  if (body === null) {
-    const error = new Error('OCM devolvió algo que no se pudo leer.')
-    error.status = 502
-
-    throw error
-  }
-
-  return body
+export async function ocmSelect(query, params = () => []) {
+  return ocmRequest('/OCMAPI/DEV/Select', (token) => ({
+    data: [query, ...params(token)],
+  }))
 }
 
 /** Fecha yyyy-mm-dd de un `dateload`, que llega como 2026-08-15T00:00:00 */
@@ -442,11 +452,9 @@ function loadDate(value) {
  * que tiene en SharePoint: `Base_Recupero_Agentes_15-08-2026`.
  */
 export async function listLoads() {
-  // Sin `take` el API devuelve solo las primeras 100. Se piden todas de una:
-  // son unas ochocientas y cada una es una fila corta
-  const body = await ocmGet(`/data/loads?skip=0&take=${LOADS_TAKE}`)
-
-  const rows = Array.isArray(body) ? body : body?.data
+  // El usuario va dentro del token, y el token puede cambiar entre reintentos:
+  // por eso los parámetros se arman con el que se termine usando
+  const rows = await ocmSelect(QUERIES.loads, (token) => [ocmUser(token)])
 
   return (Array.isArray(rows) ? rows : [])
     .map((row) => ({
@@ -462,14 +470,6 @@ export async function listLoads() {
     }))
     .sort((a, b) => b.idload - a.idload)
 }
-
-/**
- * Tope de cargas que se piden de una.
- *
- * Es el mismo número que usa el panel para las listas que no pagina: alto de
- * sobra —hoy hay unas ochocientas cargas— sin llegar a pedir «todas» sin límite.
- */
-const LOADS_TAKE = 100000
 
 /** Cuántos registros se piden por vuelta. El panel usa este mismo tamaño */
 const PAGE_SIZE = 1000
@@ -493,12 +493,12 @@ export async function getLoadRecords(idload, skilldef) {
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const desde = records.length
 
-    const rows = await ocmPost('/Loads/GetDataByLoad', {
+    const rows = await ocmSelect(QUERIES.loadRecords, () => [
       skilldef,
-      idload: Number(idload),
-      limit: PAGE_SIZE,
-      offset: desde,
-    })
+      Number(idload),
+      PAGE_SIZE,
+      desde,
+    ])
 
     if (!Array.isArray(rows) || rows.length === 0) break
 

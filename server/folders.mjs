@@ -23,6 +23,14 @@ const BASE_DRIVE_PATH = '6. BASES DE DATOS/Base Enviada a Operación'
  */
 export const FLAT_BASE_PATH = '6. BASES DE DATOS/Base Plana'
 
+/**
+ * La otra carpeta de la que salen bases para repartir: el consolidado de
+ * «Activos OT». Se lee igual que la de bases planas —de ahí se toma lo que RPA
+ * Excel divide, y ahí vuelve lo unido— y tampoco cuelga de BASE_DRIVE_PATH.
+ */
+export const ACTIVOS_OT_PATH =
+  '6. BASES DE DATOS/Consolidado/Base activos/Activos OT'
+
 const VIEW_ID = '71a300db-69b3-4d0b-8354-ed99bb1a587f'
 
 /** Nombre de la carpeta contenedora de cada grupo */
@@ -67,6 +75,11 @@ function buildFolderUrl(path) {
 /** Enlace a la carpeta de bases planas, para abrirla desde la interfaz */
 export const FLAT_BASE_URL = buildFolderUrl(
   `${SHAREPOINT_SITE_PATH}/${LIBRARY_NAME}/${FLAT_BASE_PATH}`,
+)
+
+/** Enlace a la carpeta de Activos OT */
+export const ACTIVOS_OT_URL = buildFolderUrl(
+  `${SHAREPOINT_SITE_PATH}/${LIBRARY_NAME}/${ACTIVOS_OT_PATH}`,
 )
 
 /** Las 8 carpetas de canal: 4 canales x 2 grupos */

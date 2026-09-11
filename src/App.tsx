@@ -6,6 +6,7 @@ import Header from './components/Header'
 import Novedades from './components/Novedades'
 import RpaExcel from './components/RpaExcel'
 import Tipificaciones from './components/Tipificaciones'
+import Cortes from './components/Cortes'
 import Wasapi from './components/Wasapi'
 import SendFilters from './components/SendFilters'
 import { emptyFilters } from './data/filters'
@@ -13,10 +14,12 @@ import type { FilterState } from './data/filters'
 import SendTable from './components/SendTable'
 import SentTotals from './components/SentTotals'
 import SharePointFolders from './components/SharePointFolders'
-import FolderMenu from './components/FolderMenu'
 import BatchDialog from './components/BatchDialog'
 import RealbotPicker from './components/RealbotPicker'
 import TrackingExport from './components/TrackingExport'
+import TrackingPanel from './components/TrackingPanel'
+import { defaultTrackingColumns } from './services/trackingExport'
+import type { TrackingColumnKey } from './services/trackingExport'
 import {
   isDetailComplete,
   matchBulkSends,
@@ -32,8 +35,11 @@ import { INALAMBRIA, platformFor, REALBOT } from './services/platforms'
 
 import { sharePointFolders } from './data/sharepointFolders'
 import { useSharePoint } from './hooks/useSharePoint'
+import { useActivosOt } from './hooks/useActivosOt'
 import { useBasePlana } from './hooks/useBasePlana'
 import { useFolderWatch } from './hooks/useFolderWatch'
+import { useSharePointEvents } from './hooks/useSharePointEvents'
+import type { CambioEmpujado } from './services/graph'
 import type { WatchedFolder } from './hooks/useFolderWatch'
 import { useTracking } from './hooks/useTracking'
 import { usePlatformSync } from './hooks/usePlatformSync'
@@ -85,6 +91,17 @@ function App() {
   const tracking = useTracking()
 
   /**
+   * Las columnas del seguimiento.
+   *
+   * Viven aquí y no dentro del botón de descarga porque el panel muestra esa
+   * misma hoja: lo que se marca en el selector es lo que se ve en pantalla y
+   * lo que trae el Excel.
+   */
+  const [trackingSelection, setTrackingSelection] = useState<
+    TrackingColumnKey[]
+  >(defaultTrackingColumns)
+
+  /**
    * La carpeta de bases planas, que va por su lado.
    *
    * Se monta aquí —y no solo dentro de RPA Excel— porque Novedades también la
@@ -92,6 +109,14 @@ function App() {
    * vería hasta abrirla. La caché de la API absorbe el sondeo de más.
    */
   const basePlana = useBasePlana()
+
+  /**
+   * El consolidado de «Activos OT», la otra carpeta de la que salen bases.
+   *
+   * Va junto a la de bases planas y por las mismas razones: Novedades también
+   * la vigila, así que no puede vivir solo dentro de RPA Excel.
+   */
+  const activosOt = useActivosOt()
 
   /**
    * Las carpetas que se vigilan, con lo que trajo la última lectura.
@@ -122,6 +147,15 @@ function App() {
         files: basePlana.status === 'ready' ? basePlana.files : null,
         error: basePlana.error,
       },
+      {
+        id: 'ACTIVOS-OT',
+        name: 'Activos OT',
+        url: activosOt.url ?? '',
+        channel: null,
+        group: null,
+        files: activosOt.status === 'ready' ? activosOt.files : null,
+        error: activosOt.error,
+      },
     ]
   }, [
     sharePoint.filesByFolder,
@@ -130,6 +164,10 @@ function App() {
     basePlana.status,
     basePlana.error,
     basePlana.url,
+    activosOt.files,
+    activosOt.status,
+    activosOt.error,
+    activosOt.url,
   ])
 
   /** Los archivos que fueron entrando, que es de lo que vive Novedades */
@@ -306,7 +344,45 @@ function App() {
   const handleRefreshNovedades = useCallback(() => {
     void sharePoint.refresh(true)
     void basePlana.refresh(true)
-  }, [sharePoint, basePlana])
+    void activosOt.refresh(true)
+  }, [sharePoint, basePlana, activosOt])
+
+  /**
+   * Novedades no espera al sondeo: la API avisa en cuanto SharePoint cambia.
+   *
+   * El aviso llega por /api/events y trae el archivo dentro, así que aquí no
+   * se vuelve a pedir nada: se mete lo que llegó y se pinta en el momento.
+   * Volver a pedir /api/folders sería casi un mega de JSON y una vuelta entera
+   * de más para un dato que ya tenemos en la mano.
+   *
+   * El sondeo de abajo se queda como estaba: es el respaldo si el aviso no
+   * llega, y es lo único que vuelve a cruzar el panel contra las plataformas,
+   * que cambian por su cuenta sin tocar SharePoint.
+   */
+  useSharePointEvents(
+    useCallback(
+      (cambios: CambioEmpujado[]) => {
+        // Las dos carpetas sueltas van por su lado: lo que sea de ellas no es
+        // un envío y no puede entrar por las tablas del panel
+        sharePoint.aplicarCambios(
+          cambios.filter(
+            (cambio) =>
+              cambio.folderId !== 'BASE-PLANA' &&
+              cambio.folderId !== 'ACTIVOS-OT',
+          ),
+        )
+
+        basePlana.aplicarCambios(
+          cambios.filter((cambio) => cambio.folderId === 'BASE-PLANA'),
+        )
+
+        activosOt.aplicarCambios(
+          cambios.filter((cambio) => cambio.folderId === 'ACTIVOS-OT'),
+        )
+      },
+      [sharePoint, basePlana, activosOt],
+    ),
+  )
 
   /** Si la pantalla se mantiene sola al día. Se recuerda entre sesiones */
   const [autoRefresh, setAutoRefresh] = useState<boolean>(() => {
@@ -603,6 +679,8 @@ function App() {
             toggleDarkMode={toggleDarkMode}
             unread={watch.unread}
             onOpenNovedades={() => setPage('novedades')}
+            basePlanaUrl={basePlana.url}
+            activosOtUrl={activosOt.url}
           />
         </div>
 
@@ -631,7 +709,15 @@ function App() {
 
           {page === 'tipificaciones' && <Tipificaciones darkMode={darkMode} />}
 
-          {page === 'wasapi' && <Wasapi darkMode={darkMode} />}
+          {page === 'cortes' && <Cortes darkMode={darkMode} />}
+
+          {page === 'wasapi' && (
+            <Wasapi
+              darkMode={darkMode}
+              sends={allSends}
+              fetchFileBuffer={sharePoint.fetchFileBuffer}
+            />
+          )}
 
           {/* El panel se queda montado al pasar a RPA Excel, para no volver a
               leer SharePoint al regresar. Con `contents` el div no cuenta para
@@ -690,9 +776,9 @@ function App() {
                   Automático
                 </label>
 
-                {/* Atajo a las carpetas de SharePoint, para no bajar hasta el
-                    panel del final ni buscarlas en el sitio */}
-                <FolderMenu darkMode={darkMode} basePlanaUrl={basePlana.url} />
+                {/* El atajo a las carpetas de SharePoint vive ahora en el
+                    encabezado, para tenerlo en todos los módulos y no solo
+                    aquí */}
 
                 <button
                   onClick={handleRefresh}
@@ -716,16 +802,16 @@ function App() {
 
             {/* Resultado de la detección automática de envíos de RealBot */}
             {realbotSync.running && (
-              <div className="mb-6 rounded-xl border border-slate-200 bg-white px-5 py-3">
-                <p className="text-sm text-slate-600">
+              <div className="mb-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] px-5 py-3">
+                <p className="text-sm text-slate-600 dark:text-slate-300">
                   Buscando en RealBot e Inalambria cuáles bases ya se enviaron…
                 </p>
               </div>
             )}
 
             {!realbotSync.running && realbotSync.matched > 0 && (
-              <div className="mb-6 flex items-start justify-between gap-4 rounded-xl border border-green-200 bg-green-50 px-5 py-3">
-                <p className="text-sm text-green-800">
+              <div className="mb-6 flex items-start justify-between gap-4 rounded-xl border border-green-200 dark:border-green-900/60 bg-green-50 dark:bg-green-950/40 px-5 py-3">
+                <p className="text-sm text-green-800 dark:text-green-200">
                   {realbotSync.matched === 1
                     ? '1 envío quedó con la hora y la cantidad que reporta su plataforma.'
                     : `${realbotSync.matched} envíos quedaron con la hora y la cantidad que reporta su plataforma.`}
@@ -736,7 +822,7 @@ function App() {
 
                 <button
                   onClick={realbotSync.clear}
-                  className="text-sm font-medium text-green-800 hover:underline shrink-0"
+                  className="text-sm font-medium text-green-800 dark:text-green-200 hover:underline shrink-0"
                 >
                   Cerrar
                 </button>
@@ -745,14 +831,14 @@ function App() {
 
             {/* El envío va a medias, o RealBot no respondió */}
             {realbotError && (
-              <div className="mb-6 flex items-start justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3">
-                <p className="text-sm text-amber-800">
+              <div className="mb-6 flex items-start justify-between gap-4 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-5 py-3">
+                <p className="text-sm text-amber-800 dark:text-amber-200">
                   {realbotError}
                 </p>
 
                 <button
                   onClick={() => setRealbotError(null)}
-                  className="text-sm font-medium text-amber-800 hover:underline shrink-0"
+                  className="text-sm font-medium text-amber-800 dark:text-amber-200 hover:underline shrink-0"
                 >
                   Cerrar
                 </button>
@@ -764,15 +850,15 @@ function App() {
               <div
                 className={`mb-6 flex items-start justify-between gap-4 rounded-xl border px-5 py-3 ${
                   fileActions.upload.fallidos.length
-                    ? 'border-amber-200 bg-amber-50'
-                    : 'border-green-200 bg-green-50'
+                    ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40'
+                    : 'border-green-200 dark:border-green-900/60 bg-green-50 dark:bg-green-950/40'
                 }`}
               >
                 <div
                   className={`text-sm ${
                     fileActions.upload.fallidos.length
-                      ? 'text-amber-800'
-                      : 'text-green-800'
+                      ? 'text-amber-800 dark:text-amber-200'
+                      : 'text-green-800 dark:text-green-200'
                   }`}
                 >
                   <p>
@@ -798,8 +884,8 @@ function App() {
                   onClick={fileActions.clearUpload}
                   className={`text-sm font-medium hover:underline shrink-0 ${
                     fileActions.upload.fallidos.length
-                      ? 'text-amber-800'
-                      : 'text-green-800'
+                      ? 'text-amber-800 dark:text-amber-200'
+                      : 'text-green-800 dark:text-green-200'
                   }`}
                 >
                   Cerrar
@@ -809,14 +895,14 @@ function App() {
 
             {/* Error al procesar un archivo */}
             {fileActions.error && (
-              <div className="mb-6 flex items-start justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-5 py-3">
-                <p className="text-sm text-red-700">
+              <div className="mb-6 flex items-start justify-between gap-4 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-5 py-3">
+                <p className="text-sm text-red-700 dark:text-red-300">
                   {fileActions.error}
                 </p>
 
                 <button
                   onClick={fileActions.clearError}
-                  className="text-sm font-medium text-red-700 hover:underline shrink-0"
+                  className="text-sm font-medium text-red-700 dark:text-red-300 hover:underline shrink-0"
                 >
                   Cerrar
                 </button>
@@ -851,9 +937,18 @@ function App() {
                 subtitle={`${doneSends.length} envíos marcados como listos`}
                 sends={doneSends}
                 emptyMessage="Marca un envío como listo para que aparezca aquí."
-                toolbar={<TrackingExport sends={doneSends} />}
+                toolbar={
+                  <TrackingExport
+                    sends={doneSends}
+                    selected={trackingSelection}
+                    onChange={setTrackingSelection}
+                  />
+                }
                 {...tableHandlers}
               />
+
+              {/* La hoja del seguimiento, antes de bajarla */}
+              <TrackingPanel sends={doneSends} selected={trackingSelection} />
 
               {/* Cuánto salió por cada canal, de lo que está marcado listo */}
               <SentTotals

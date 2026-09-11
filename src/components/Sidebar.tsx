@@ -4,6 +4,7 @@ export type Page =
   | 'dashboard'
   | 'rpa-excel'
   | 'tipificaciones'
+  | 'cortes'
   | 'wasapi'
 
 const pages: { id: Page; label: string; hint: string }[] = [
@@ -11,6 +12,7 @@ const pages: { id: Page; label: string; hint: string }[] = [
   { id: 'dashboard', label: 'Dashboard', hint: 'Envíos y seguimiento' },
   { id: 'rpa-excel', label: 'RPA Excel', hint: 'Dividir y unir bases' },
   { id: 'tipificaciones', label: 'Tipificaciones', hint: 'Interesados y gestión' },
+  { id: 'cortes', label: 'Cortes', hint: 'Las tablas del corte' },
   { id: 'wasapi', label: 'Wasapi', hint: 'Chats del día y su dato' },
 ]
 

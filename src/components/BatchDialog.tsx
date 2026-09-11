@@ -29,15 +29,15 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-white rounded-xl shadow-xl"
+        className="w-full max-w-md bg-white dark:bg-[#111827] rounded-xl shadow-xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-slate-200">
-          <h3 className="font-semibold text-slate-800">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+          <h3 className="font-semibold text-slate-800 dark:text-slate-100">
             Dividir en lotes
           </h3>
 
-          <p className="text-sm text-slate-500 mt-1 truncate">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 truncate">
             {send.fileName}
           </p>
         </div>
@@ -46,7 +46,7 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
 
           {/* Cantidad de partes */}
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2">
               Cantidad de partes
             </label>
 
@@ -58,7 +58,7 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
                   className={`w-10 h-10 rounded-lg border text-sm font-medium transition-colors ${
                     parts === preset
                       ? 'bg-blue-700 border-blue-700 text-white'
-                      : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                   }`}
                 >
                   {preset}
@@ -71,11 +71,11 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
                 max="100"
                 value={parts}
                 onChange={(event) => setParts(Number(event.target.value))}
-                className="w-24 border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-24 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
 
-            <p className="text-xs text-slate-500 mt-2">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
               Las filas se reparten en partes iguales. El encabezado se copia
               en cada lote.
             </p>
@@ -83,7 +83,7 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
 
           {/* Formato de salida */}
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-2">
               Formato de cada lote
             </label>
 
@@ -93,7 +93,7 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
                 className={`flex-1 px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${
                   format === 'xlsx'
                     ? 'bg-blue-700 border-blue-700 text-white'
-                    : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                 }`}
               >
                 Excel (.xlsx)
@@ -104,7 +104,7 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
                 className={`flex-1 px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${
                   format === 'csv'
                     ? 'bg-blue-700 border-blue-700 text-white'
-                    : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                 }`}
               >
                 CSV UTF-8
@@ -112,13 +112,13 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
             </div>
           </div>
 
-          <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5 space-y-1">
-            <p className="text-xs text-slate-600">
+          <div className="rounded-lg bg-slate-50 dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 px-3 py-2.5 space-y-1">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
               Se llaman «{stripExtension(send.fileName ?? 'archivo')} Lote1»,
               Lote2, y así según las partes.
             </p>
 
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
               Bajan juntos en un .zip <span className="font-medium">y</span> se
               suben a SharePoint, a la misma carpeta de la base original.
             </p>
@@ -126,10 +126,10 @@ function BatchDialog({ send, onClose, onConfirm }: BatchDialogProps) {
 
         </div>
 
-        <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2">
+        <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-100"
+            className="px-4 py-2 text-sm font-medium rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             Cancelar
           </button>

@@ -25,6 +25,12 @@ server/.bulk-send-times.json
 # Es una credencial de esta máquina: nunca se sube.
 server/.inalambria-session.json
 
+# El buzón de los robots. Lo que hay adentro son archivos de trabajo de esta
+# máquina —las partes que esperan, las que el robot devolvió—, no del
+# repositorio. La carpeta se crea sola al repartir, y con AURPA_BUZON_PATH
+# puede vivir en una ruta de red compartida con los equipos de los robots.
+AuRPA_Buzon/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

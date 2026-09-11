@@ -33,6 +33,19 @@ Recorrer ese árbol carpeta por carpeta serían cientos de llamadas, así que se
 usa `search(q='')` sobre la carpeta del canal, que devuelve todos los
 descendientes de una sola vez.
 
+Aparte de las ocho de canal hay **dos carpetas sueltas**, que no son envíos
+sino las bases de las que RPA Excel toma lo que reparte entre los robots:
+
+```
+6. BASES DE DATOS/Base Plana/                 → /api/base-plana
+6. BASES DE DATOS/Consolidado/Activos OT/     → /api/activos-ot
+```
+
+Van por su cuenta y no por `/api/folders` a propósito: si entraran por ahí,
+aparecerían en las tablas de envíos del panel. En la interfaz salen como las
+dos primeras pestañas de RPA Excel, como dos carpetas más de las vigiladas en
+Novedades y en el menú «Abrir en SharePoint».
+
 ## Cómo se conecta el proyecto
 
 **No hay login de usuario.** El registro de Azure es de tipo aplicación: se
@@ -57,7 +70,8 @@ navegador  ──/api/...──►  server/index.mjs  ──Graph──►  Shar
 | `server/realbot.mjs` | Cliente del API de RealBot: historial, detalle de un envío y el vigilante que sella la hora del último mensaje |
 | `server/inalambria.mjs` | Cliente del API de Inalambria: el historial de SMS, con la misma forma que los envíos de RealBot |
 | `server/ocm.mjs` | Cliente del API de OCM: las cargas del marcador y los registros de cada una |
-| `server/index.mjs` | API local: `/api/folders`, `/api/files/:id/content`, `/api/realbot/bulk-sends`, `/api/realbot/bulk-sends/:jobId`, `/api/inalambria/sends`, `/api/ocm/loads`, `/api/ocm/loads/:idload/records`, `/api/health` |
+| `server/buzon.mjs` | El buzón de los robots: las carpetas de cada RPA, el reparto a `entrada` y la lectura de `salida` |
+| `server/index.mjs` | API local: `/api/folders`, `/api/files/:id/content`, `/api/realbot/bulk-sends`, `/api/realbot/bulk-sends/:jobId`, `/api/inalambria/sends`, `/api/ocm/loads`, `/api/ocm/loads/:idload/records`, `/api/base-plana`, `/api/activos-ot`, `/api/buzon`, `/api/buzon/:rpa/entrada`, `/api/buzon/:rpa/:carpeta/:archivo/content`, `/api/health` |
 | `scripts/dev.mjs` | Levanta API y frontend juntos con `npm run dev` |
 | `src/hooks/useSharePoint.ts` | Consume `/api/folders`, sin credenciales |
 | `src/services/sendsFromGraph.ts` | Convierte cada archivo en un registro de envío |
@@ -108,7 +122,7 @@ segundos.
 | Dashboard | Las 8 carpetas de SharePoint, y con ellas el cruce contra RealBot e Inalambria |
 | Wasapi | Los chats del día y su dato. Solo si el día que se mira es **hoy**: los pasados ya no cambian |
 | Tipificaciones | Las cargas de OCM |
-| RPA Excel | La carpeta de bases planas |
+| RPA Excel | Las dos carpetas de bases —Base Plana y Activos OT— y el buzón de los robots |
 
 ### La API responde ya y se pone al día por detrás
 
@@ -125,9 +139,9 @@ De una misma clave se lee **una sola vez a la vez**: diez pestañas abiertas, o
 el sondeo pisándose con «Actualizar», comparten esa lectura en lugar de
 disparar diez contra Graph o contra Wasapi.
 
-Las claves son `folders`, `base-plana`, `ocm-loads` y `wasapi:<fecha>`. Subir un
-archivo invalida `folders` y `base-plana` a mano, para que el lote aparezca de
-una y no cuando toque el sondeo.
+Las claves son `folders`, `base-plana`, `activos-ot`, `ocm-loads` y `wasapi:<fecha>`. Subir un
+archivo invalida `folders`, `base-plana` y `activos-ot` a mano, para que el
+lote aparezca de una y no cuando toque el sondeo. El buzón no se cachea.
 
 ## Seguimiento
 
@@ -658,6 +672,60 @@ Los teléfonos se comparan sin el 57 del país, igual que en el resto de la
 aplicación: la conversación trae `wa_id` (573001234567) y el contacto trae
 `country_code` y `phone` por separado.
 
+### El cruce con los SMS
+
+El total del día **no es lo que dejó la campaña**. Las dos líneas se usan
+también para otras cosas, así que en esos 60 chats diarios hay conversaciones
+que nunca recibieron un SMS y que igual suman en el total y en cada dato.
+
+El cruce las separa: un chat es de la campaña si su número está en alguna
+**base de SMS** de SharePoint. Las bases ya están ahí —`SMS Recuperaciones` y
+`SMS OUT`—, así que no hace falta pedirle nada a nadie: se bajan las del día y
+las de los **dos días anteriores** (`DIAS_DE_BASES`), se les leen los números y
+se comparan con el teléfono de cada chat.
+
+Son tres días y no uno porque al que recibe el SMS el lunes lo normal es que
+conteste el martes o el miércoles, y ese chat es de la campaña igual. Cuando un
+número sale en varias bases manda la más reciente, que es la que explica el
+chat de hoy.
+
+**Se leen todas las columnas de teléfono, no una.** Las bases de Recuperaciones
+traen tres números del mismo cliente —`number1` en todas las filas, `number2`
+en un 43 % y `number3` en un 8 %—, y si contesta por el segundo el chat es de la
+campaña igual. Por eso el cruce usa `readAllPhones` y no `readPhones`, que se
+queda con una sola columna porque para lo suyo —emparejar el archivo con el
+envío de la plataforma— con esa sobra. Una columna cuenta como de teléfonos si
+trae celulares en al menos el 5 % de las filas: así entran `number2` y
+`number3` y se quedan fuera los celulares sueltos escritos dentro de `NOTAS` o
+de `DIRECCION`, que salen en un 1 o 2 %.
+
+**El cruce no mira por cuál línea entró el chat**, a propósito. El SMS de OUT
+dice «Escríbenos por WhatsApp» con el enlace `wa.me/573102510887`, que es el
+número de **RECU**: las respuestas al SMS de OUT llegan por la línea de
+Recuperaciones. Cruzar cada línea contra su propia base dejaría fuera justo esas.
+
+> ⚠️ Medido tres días seguidos, **ningún** chat de la línea OUT cruza con
+> ninguna base de SMS: 0 de 113. Los de la línea RECU sí (19 de 30, 6 de 13,
+> 7 de 21). O sea que la línea de OUT hoy no es por donde responden los SMS.
+
+### Gestionado, que no es lo mismo que «pasó por agente»
+
+Lo natural sería contar los chats con agente asignado, pero en esta cuenta
+Wasapi devuelve `agent` y `agent_id` **siempre en null**: 0 de 63, 0 de 54 y 0
+de 60 en tres días seguidos. Con ese solo criterio la cuenta daría cero todos
+los días.
+
+Así que se mira lo que la operación sí deja marcado: el chat tiene **dato**
+—alguien lo movió en el embudo— o el último mensaje es **de la operación**
+(`direction: 'out'`), o sea que se contestó. El agente asignado se sigue
+comprobando de primero, así que el día que Wasapi lo devuelva esto se afina
+solo sin tocar nada.
+
+La pantalla lo dice cuando pasa: debajo del cruce sale que Wasapi no está
+devolviendo el agente de ningún chat de ese día y qué se está contando en su
+lugar. La columna «Agente» de la tabla y del Excel se queda como está, con el
+nombre cuando lo haya.
+
 ### Cómo se autentica
 
 En `WASAPI_TOKEN` va un `Bearer`, y sirve cualquiera de estos dos:
@@ -702,6 +770,73 @@ sus etapas y las líneas de la cuenta— (`WASAPI_ACCOUNT_CACHE_MS`, 10 minutos)
 Sin eso, un chat que quedó en blanco a las 8 seguiría saliendo en blanco toda la
 mañana aunque el asesor ya lo hubiera movido en el tablero.
 
+## RPA Excel y el buzón de los robots
+
+Son dos mitades del mismo camino, y las dos viven en la pantalla **RPA Excel**.
+
+```
+Base Plana   ──dividir──►  AuRPA_Buzon/RPA1/entrada  ──►  robot 1
+Activos OT                 AuRPA_Buzon/RPA2/entrada  ──►  robot 2
+(SharePoint)                                               │
+             ◄───unir───   AuRPA_Buzon/RPAn/salida   ◄─────┘
+```
+
+La base puede salir de cualquiera de las dos carpetas sueltas —**Base Plana** o
+el consolidado de **Activos OT**—, del equipo, o del propio buzón.
+
+**Dividir** parte la base en RPA1, RPA2… con las columnas de la plantilla y
+marca la columna «RPA» de cada parte. Cada parte se deja en la carpeta
+`entrada` del robot que le toca —el `_RPA1` en RPA1, el `_RPA2` en RPA2—, que
+es el paso que antes se hacía copiando archivos a mano.
+
+De ahí en adelante los archivos los mueve **el robot**, no la aplicación:
+
+| Carpeta | Qué hay |
+| --- | --- |
+| `entrada` | Lo que se le entregó y todavía no ha tomado |
+| `trabajando` | Lo que tiene abierto ahora |
+| `salida` | Lo que ya terminó. Es lo que se vuelve a unir |
+| `estado` | Lo que el robot escribe de cómo va. Se lee tal cual y se muestra |
+| `historico` | Lo que cerró |
+
+El tablero de la pantalla (`BuzonPanel`) muestra esas cuentas por robot y se
+pone al día solo, como el resto de módulos. Desde ahí, «Usar sus N terminados»
+pasa a modo unir con lo que el robot devolvió ya elegido.
+
+**Un robot que no exista se crea al repartir**: dividir en 3 partes teniendo
+RPA1 y RPA2 crea RPA3 con sus cinco carpetas. **Y no se reemplaza nada**: si en
+la entrada ya hay un archivo con ese nombre, la API responde 409 y lo dice en el
+detalle, para que repartir dos veces la misma base no pise lo que el robot ya
+tomó.
+
+### Dónde vive el buzón
+
+En `AuRPA_Buzon/`, dentro del proyecto, mientras todo corre en el mismo equipo.
+Cuando los robots pasen a otras máquinas basta apuntar `AURPA_BUZON_PATH` a la
+carpeta compartida —`\\BPOGS007968\AuRPA_Buzon`— y no hay que tocar nada más.
+Lo que hay adentro no se sube al repositorio.
+
+Las rutas se arman siempre con el nombre del robot y de la carpeta validados
+(`RPA\d+` y las cinco etapas), y el nombre del archivo no puede traer
+separadores: el nombre llega del navegador, y sin eso un `../../.env` escribiría
+fuera del buzón.
+
+### Piezas
+
+| Archivo | Rol |
+| --- | --- |
+| `server/buzon.mjs` | Las carpetas: leerlas, crear un robot, dejar un archivo en su entrada, devolver uno de `salida` |
+| `src/services/buzon.ts` | Las llamadas a `/api/buzon` desde el navegador |
+| `src/hooks/useBuzon.ts` | El estado del buzón, al día solo cada `VITE_REFRESH_MS` |
+| `src/components/BuzonPanel.tsx` | El tablero: qué tiene cada robot en la mano |
+| `src/components/RpaFilePicker.tsx` | La pestaña «Buzón AuRPA», de donde se toma lo que hay que unir |
+| `src/hooks/useFolderFeed.ts` | Una carpeta suelta de SharePoint: el sondeo, el aviso empujado y el error. De ahí salen `useBasePlana` y `useActivosOt` |
+
+A diferencia de lo que viene de Graph o de las plataformas, **el buzón se lee
+sin caché**: son carpetas, leerlas cuesta milisegundos y no hay a quién cansar,
+mientras que un archivo que el robot acaba de tomar y todavía se ve esperando
+hace dudar de si arrancó.
+
 ## Cómo se corre
 
 ```
@@ -722,7 +857,9 @@ En `.env` (que **no** se sube al repo):
 | `AZURE_TENANT_ID` | Tenant de Entra |
 | `AZURE_CLIENT_ID` | Registro de la aplicación |
 | `AZURE_CLIENT_SECRET` | Secreto del registro. **Solo lo lee el servidor** |
+| `AZURE_WRITE_TENANT_ID`, `AZURE_WRITE_CLIENT_ID`, `AZURE_WRITE_CLIENT_SECRET` | El registro con el que se **escribe** en SharePoint, que es otro. Sin esto, crear carpetas y subir archivos falla con 403 |
 | `API_PORT` | Puerto de la API, 3001 por defecto |
+| `AURPA_BUZON_PATH` | Dónde está el buzón de los robots. Vacío usa la carpeta `AuRPA_Buzon` del proyecto; con los robots en otros equipos, la ruta de red compartida |
 | `API_CACHE_MS` | Cuánto se cachea cada lectura del servidor —carpetas, chats de Wasapi, cargas de OCM—, 10000 por defecto. Tiene que quedar por debajo de `VITE_REFRESH_MS` |
 | `VITE_REFRESH_MS` | Cada cuánto se pone al día la pantalla sola, 15000 por defecto |
 | `WASAPI_STAGE_CACHE_MS` | Cuánto vale la etapa buscada contacto por contacto, 120000 por defecto |
@@ -736,7 +873,7 @@ En `.env` (que **no** se sube al repo):
 | `REALBOT_EXPORT_CACHE_MS` | Cuánto se guarda un export de conversaciones ya bajado, 600000 por defecto |
 | `OCM_USER`, `OCM_PASSWORD` | Usuario del panel de OCM con el que el servidor entra solo a sacar sus tokens. **Solo los lee el servidor**. Sin ellos Tipificaciones sigue aceptando archivos del equipo, pero no muestra las cargas |
 | `OCM_API_URL` | Base del API de OCM, `https://winbpoglobal.ocmsoft.net:8462` por defecto |
-| `OCM_PANEL_URL` | Base del panel, de donde salen los tokens, `https://winbpoglobal.ocmsoft.net:8462/ocmadmin` por defecto |
+| `OCM_PANEL_URL` | Base del panel, de donde salen los tokens, `https://winbpoglobal.ocmsoft.net/ocmadmin` por defecto |
 | `OCM_TOKEN` | Salida de emergencia: el JWT copiado a mano del panel. Solo se usa si no hay `OCM_USER` ni `OCM_PASSWORD`, y hay que estar copiándolo |
 | `INALAMBRIA_TOKEN` | Llave del API de Inalambria (`sk_live_…`), con permiso «Leer Historial». **Solo la lee el servidor**. Sin ella los SMS quedan con la hora del marcado |
 | `INALAMBRIA_API_URL` | Base del API de Inalambria, `https://api.inalambria.express/v1` por defecto |
@@ -753,8 +890,28 @@ El registro necesita permisos de **aplicación** (no delegados) de Microsoft
 Graph con consentimiento de administrador. Los que ya tiene son
 `Sites.Read.All`, `Sites.Archive.All` y `User.Read.All`.
 
-Para **subir los lotes** hace falta además escritura. Lo pendiente, que tiene
-que hacer un administrador de Entra ID:
+### Se escribe con un registro distinto del que lee
+
+**Esto ya está resuelto**, y conviene saber por qué es así antes de intentar
+simplificarlo. Ninguno de los dos registros sirve para todo:
+
+| | Leer con `search` | Crear y subir |
+| --- | --- | --- |
+| `AZURE_CLIENT_ID` (el de siempre) | ✅ | ❌ 403 |
+| `AZURE_WRITE_CLIENT_ID` (el de tmk-backend) | ❌ 500 | ✅ |
+
+El de escritura está acotado al sitio con `Sites.Selected`, y con ese alcance
+el endpoint `search` responde `500 generalException`. Como las carpetas de
+canal se leen precisamente con `search` —las bases cuelgan de
+«Gestión Mes-Año/día» y recorrer ese árbol serían cientos de llamadas—,
+cambiarse del todo al registro de escritura deja la pantalla en blanco.
+
+Así que `graph.mjs` pide dos tokens y usa cada uno donde toca: las lecturas van
+con el primero, y todo lo que cambia algo —`graphSend`, o sea crear carpetas y
+subir archivos— con el segundo.
+
+La alternativa limpia, el día que alguien quiera un solo registro, es pedirle a
+un administrador de Entra ID que le dé escritura al de lectura:
 
 1. Agregarle a la aplicación el permiso `Sites.Selected` y dar el
    consentimiento de administrador.
@@ -799,7 +956,7 @@ https://app.realbotia.com/dashboard/default
 
 
 OCM:
-https://winbpoglobal.ocmsoft.net:8462/ocmadmin
+https://winbpoglobal.ocmsoft.net/ocmadmin
 
 
 SMS:

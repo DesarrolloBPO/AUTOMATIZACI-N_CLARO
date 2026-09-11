@@ -43,15 +43,15 @@ function RealbotPicker({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-white rounded-xl shadow-xl"
+        className="w-full max-w-lg bg-white dark:bg-[#111827] rounded-xl shadow-xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-slate-200">
-          <h3 className="font-semibold text-slate-800">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+          <h3 className="font-semibold text-slate-800 dark:text-slate-100">
             ¿Cuál envío de {platform} es este archivo?
           </h3>
 
-          <p className="text-sm text-slate-500 mt-1 truncate">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 truncate">
             {send.fileName ?? send.campaign ?? 'Archivo sin nombre'}
             {quantity !== null && ` · ${quantity.toLocaleString('es-CO')} filas`}
           </p>
@@ -65,35 +65,35 @@ function RealbotPicker({
               <button
                 key={item.jobId}
                 onClick={() => onConfirm(item)}
-                className="w-full text-left px-4 py-3 rounded-lg border border-slate-200 hover:border-blue-500 hover:bg-blue-50 transition-colors"
+                className="w-full text-left px-4 py-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-blue-500 hover:bg-blue-50 transition-colors"
               >
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="font-semibold text-slate-800">
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
                     {item.time}
 
-                    <span className="ml-1.5 text-xs font-normal text-slate-400">
+                    <span className="ml-1.5 text-xs font-normal text-slate-400 dark:text-slate-500">
                       {timeLabel(item.timeSource)}
                     </span>
                   </span>
 
-                  <span className="text-sm text-slate-500 truncate">
+                  <span className="text-sm text-slate-500 dark:text-slate-400 truncate">
                     {item.channelName}
                   </span>
                 </div>
 
-                <p className="text-sm text-slate-600 mt-1">
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
                   {item.successCount.toLocaleString('es-CO')} enviados
                   {' de '}
                   {item.total.toLocaleString('es-CO')}
 
                   {item.errorCount > 0 && (
-                    <span className="ml-2 text-xs font-medium text-red-600">
+                    <span className="ml-2 text-xs font-medium text-red-600 dark:text-red-400">
                       {item.errorCount.toLocaleString('es-CO')} con error
                     </span>
                   )}
 
                   {coincide && (
-                    <span className="ml-2 text-xs font-medium text-green-700">
+                    <span className="ml-2 text-xs font-medium text-green-700 dark:text-green-300">
                       coincide con el archivo
                     </span>
                   )}
@@ -101,7 +101,7 @@ function RealbotPicker({
 
                 {/* En WhatsApp es la plantilla; en SMS, el texto del mensaje */}
                 {item.template && (
-                  <p className="text-xs text-slate-400 mt-0.5 truncate">
+                  <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5 truncate">
                     {send.channel === 'SMS'
                       ? item.template
                       : `Plantilla ${item.template}`}
@@ -112,23 +112,23 @@ function RealbotPicker({
           })}
 
           {candidates.length === 0 && (
-            <p className="text-sm text-slate-500 text-center py-6">
+            <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-6">
               {platform} no reporta envíos masivos el {send.date}.
             </p>
           )}
         </div>
 
-        <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2">
+        <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium rounded-lg text-slate-600 hover:bg-slate-100"
+            className="px-4 py-2 text-sm font-medium rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             Cancelar
           </button>
 
           <button
             onClick={() => onConfirm(null)}
-            className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+            className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60"
           >
             Usar la hora del marcado
           </button>

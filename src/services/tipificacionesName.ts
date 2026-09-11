@@ -1,4 +1,5 @@
 import { parseDateFromName } from './sendsFromGraph'
+import type { ChannelRules } from './tipificaciones'
 
 /**
  * El nombre con el que sale el documento de Tipificaciones.
@@ -59,11 +60,23 @@ function canalDe(name: string): string | null {
  * comparar una base de Blaster con las reglas de Voice—. Devuelve null cuando
  * el nombre no lo dice o cuando es de un canal que esta pantalla no trabaja,
  * como SMS: ahí se queda el que esté elegido.
+ *
+ * En Blaster hace falta además el grupo: Recu y Out cuentan los interesados
+ * distinto mientras Out no haga el cambio, así que una base de Recu con las
+ * reglas de Out da de menos. El grupo sale de lo mismo que en el nombre del
+ * documento —la palabra «recupero» del archivo o de la campaña—, por eso entra
+ * también la campaña de OCM.
  */
-export function detectChannel(name: string): 'voice' | 'blaster' | null {
+export function detectChannel(
+  name: string,
+  campaign?: string | null,
+): ChannelRules['id'] | null {
   const canal = canalDe(name)
 
-  if (canal === 'Blaster') return 'blaster'
+  if (canal === 'Blaster') {
+    return grupoDe(name, campaign) === 'Recu' ? 'blaster-recu' : 'blaster-out'
+  }
+
   if (canal === 'Voice') return 'voice'
 
   return null

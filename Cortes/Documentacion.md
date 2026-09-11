@@ -1,0 +1,5 @@
+lISTO ACA estara la informacion para cada tabla dinamica, bueno,
+
+primero que todo, los datos que se sacan de OCM se descargan como csv, pero nada mas se elijen las siguientes campañas: HOGAR y Recuperacion_hogar, igualmente seria bueno que adaptes toda esa parte para yo elegir mlas campañas desde el modulo, y lo mismo con la fecha, listo, esos registros se descargan como CSV y debo de quitar lo que este en minusculas, igual debe de aparecer como una lista para yo elegir manualmente, y ya con esto, puedo descargar el excel.
+
+Los datos deben de ir en la hoja que se llama llamadas por skill, igual ahi en el excel que te mande esta la prueba, los encabezados que estan en amarillo no se quitan ya que esos son formulados creo, tambien ahi mismo esta una de las tablas dinamicas, las otras dos estan en hoja3, y cada una tiene la informacion de que campos van y en que orden para que lo puedas hacer.

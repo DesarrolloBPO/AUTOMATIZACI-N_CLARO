@@ -1,3 +1,16 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+
+/**
+ * Los controles que pinta el navegador, también oscuros.
+ *
+ * El calendario de los campos de fecha, la lista desplegable de un `select` y
+ * las barras de desplazamiento no son HTML nuestro: los dibuja Chrome, y con
+ * las clases de Tailwind no se les llega. `color-scheme` es lo que se lo dice,
+ * y es lo que evita que al abrir una fecha en modo oscuro salte un calendario
+ * blanco.
+ */
+.dark {
+  color-scheme: dark;
+}

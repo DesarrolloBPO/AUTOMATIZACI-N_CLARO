@@ -214,10 +214,15 @@ function Novedades({
   /** Cuántas filas se están mostrando; sube con «Ver más» */
   const [limite, setLimite] = useState(PAGINA)
 
-  /** Un día suelto, que es como se mira casi siempre */
-  const verDia = (dia: string) => {
-    setDesde(dia)
-    setHasta(dia)
+  /**
+   * Pone el rango de un atajo; si ya está puesto, lo quita. Volver a tocar el
+   * atajo marcado es la forma de salir de él sin ir a los campos de fecha.
+   */
+  const verRango = (rango: { desde: string; hasta: string }) => {
+    const activo = desde === rango.desde && hasta === rango.hasta
+
+    setDesde(activo ? '' : rango.desde)
+    setHasta(activo ? '' : rango.hasta)
     setLimite(PAGINA)
   }
 
@@ -719,29 +724,32 @@ function Novedades({
             {/* Atajos: un día suelto es lo que se mira casi siempre */}
             <div className="flex items-center gap-2">
               {[
-                { label: 'Hoy', al: () => verDia(hace(0)) },
-                { label: 'Ayer', al: () => verDia(hace(1)) },
-                {
-                  label: 'Últimos 7 días',
-                  al: () => {
-                    setDesde(hace(6))
-                    setHasta(hace(0))
-                    setLimite(PAGINA)
-                  },
-                },
-              ].map(({ label, al }) => (
-                <button
-                  key={label}
-                  onClick={al}
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                    darkMode
-                      ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
-                      : 'border-slate-300 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+                { label: 'Hoy', desde: hace(0), hasta: hace(0) },
+                { label: 'Ayer', desde: hace(1), hasta: hace(1) },
+                { label: 'Últimos 7 días', desde: hace(6), hasta: hace(0) },
+                { label: 'Últimos 30 días', desde: hace(29), hasta: hace(0) },
+              ].map((atajo) => {
+                // El que está puesto se marca en azul: si no, no hay forma de
+                // saber por cuál rango se está mirando
+                const activo =
+                  desde === atajo.desde && hasta === atajo.hasta
+
+                return (
+                  <button
+                    key={atajo.label}
+                    onClick={() => verRango(atajo)}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                      activo
+                        ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-700'
+                        : darkMode
+                          ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                          : 'border-slate-300 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {atajo.label}
+                  </button>
+                )
+              })}
             </div>
 
             <div className="ml-auto flex items-center gap-4">

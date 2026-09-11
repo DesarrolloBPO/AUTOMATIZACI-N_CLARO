@@ -2,7 +2,6 @@ import { useState } from 'react'
 
 import {
   buildTrackingWorkbook,
-  defaultTrackingColumns,
   trackingColumns,
   trackingFileName,
 } from '../services/trackingExport'
@@ -12,21 +11,25 @@ import type { SendRecord } from '../data/sends'
 
 interface TrackingExportProps {
   sends: SendRecord[]
+  /**
+   * Las columnas elegidas.
+   *
+   * Viven fuera porque el panel de seguimiento muestra la misma hoja: lo que
+   * se marca aquí es lo que se ve allá y lo que trae el archivo.
+   */
+  selected: TrackingColumnKey[]
+  onChange: (selected: TrackingColumnKey[]) => void
 }
 
 /** Descarga del Excel de seguimiento, con las columnas que el usuario elija */
-function TrackingExport({ sends }: TrackingExportProps) {
-  const [selected, setSelected] = useState<TrackingColumnKey[]>(
-    defaultTrackingColumns,
-  )
-
+function TrackingExport({ sends, selected, onChange }: TrackingExportProps) {
   const [isOpen, setIsOpen] = useState(false)
 
   const toggle = (key: TrackingColumnKey) => {
-    setSelected((previous) =>
-      previous.includes(key)
-        ? previous.filter((item) => item !== key)
-        : [...previous, key],
+    onChange(
+      selected.includes(key)
+        ? selected.filter((item) => item !== key)
+        : [...selected, key],
     )
   }
 
@@ -51,7 +54,7 @@ function TrackingExport({ sends }: TrackingExportProps) {
       <div className="relative">
         <button
           onClick={() => setIsOpen((previous) => !previous)}
-          className="px-3 py-2 text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+          className="px-3 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60"
         >
           Columnas ({selected.length})
         </button>
@@ -64,15 +67,15 @@ function TrackingExport({ sends }: TrackingExportProps) {
               onClick={() => setIsOpen(false)}
             />
 
-            <div className="absolute right-0 mt-2 z-20 w-56 bg-white border border-slate-200 rounded-lg shadow-lg p-2">
-              <p className="px-2 py-1 text-xs text-slate-500">
-                Qué aparece en el Excel
+            <div className="absolute right-0 mt-2 z-20 w-56 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg shadow-lg p-2">
+              <p className="px-2 py-1 text-xs text-slate-500 dark:text-slate-400">
+                Qué aparece en el panel y en el Excel
               </p>
 
               {trackingColumns.map((column) => (
                 <label
                   key={column.key}
-                  className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-slate-50 cursor-pointer"
+                  className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
                 >
                   <input
                     type="checkbox"
@@ -81,7 +84,7 @@ function TrackingExport({ sends }: TrackingExportProps) {
                     className="w-4 h-4 accent-blue-700"
                   />
 
-                  <span className="text-sm text-slate-700">
+                  <span className="text-sm text-slate-700 dark:text-slate-200">
                     {column.label}
                   </span>
                 </label>

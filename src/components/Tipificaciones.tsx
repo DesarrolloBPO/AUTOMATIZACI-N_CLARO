@@ -69,15 +69,17 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
    * archivos. Lo que se escriba a mano manda sobre esto.
    */
   const sugerido = useMemo(
-    () => suggestName(tip.readable, cortes, tip.rules.label),
-    [tip.readable, cortes, tip.rules.label],
+    // El canal a secas: el grupo lo pone el propio nombre, así que pasar
+    // «Blaster Recu» dejaría un «Blaster Recu Recu»
+    () => suggestName(tip.readable, cortes, tip.rules.canal),
+    [tip.readable, cortes, tip.rules.canal],
   )
 
   const nombreFinal = name ?? sugerido?.name ?? defaultName()
 
   /** El canal que dice el nombre de la base; null si el nombre no lo dice */
   const canalDetectado = tip.readable[0]
-    ? detectChannel(tip.readable[0].name)
+    ? detectChannel(tip.readable[0].name, tip.readable[0].campaign)
     : null
 
   /** Cambia al agregar o quitar archivos, y solo entonces */
@@ -162,7 +164,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
       </div>
 
       {/* Canal: decide de qué columna se lee y con qué filtro */}
-      <div className="bg-white border border-slate-200 rounded-xl p-2 flex gap-2">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-2 flex gap-2">
         {CHANNELS.map((channel) => (
           <button
             key={channel.id}
@@ -170,7 +172,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
             className={`flex-1 px-4 py-3 rounded-lg text-sm font-medium transition-colors ${
               tip.rules.id === channel.id
                 ? 'bg-blue-700 text-white'
-                : 'text-slate-600 hover:bg-slate-50'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
             }`}
           >
             {channel.label}
@@ -178,9 +180,9 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
         ))}
       </div>
 
-      <p className="text-sm text-slate-500 -mt-3">
+      <p className="text-sm text-slate-500 dark:text-slate-400 -mt-3">
         {canalDetectado === tip.rules.id && tip.readable[0] && (
-          <span className="font-medium text-slate-600">
+          <span className="font-medium text-slate-600 dark:text-slate-300">
             Elegido por el nombre de la base ({tip.readable[0].name}).{' '}
           </span>
         )}
@@ -189,40 +191,40 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
       </p>
 
       {/* Catálogo */}
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="font-semibold text-slate-800">Catálogo</h2>
+          <h2 className="font-semibold text-slate-800 dark:text-slate-100">Catálogo</h2>
 
           {tip.loadingCatalog ? (
-            <span className="text-sm text-slate-500">Leyendo…</span>
+            <span className="text-sm text-slate-500 dark:text-slate-400">Leyendo…</span>
           ) : (
-            <span className="text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-0.5">
+            <span className="text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 rounded px-2 py-0.5">
               {tip.catalog.length} tipificaciones
             </span>
           )}
 
-          <span className="ml-auto text-xs text-slate-500">
+          <span className="ml-auto text-xs text-slate-500 dark:text-slate-400">
             Sale de <code>public/tipificaciones/catalogo.xlsx</code>: para
             cambiar la lista se reemplaza ese archivo.
           </span>
         </div>
 
         {tip.catalogError && (
-          <p className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+          <p className="mt-3 text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg px-3 py-2">
             {tip.catalogError}
           </p>
         )}
       </div>
 
       {/* Archivos */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div>
-            <h2 className="font-semibold text-slate-800">
+            <h2 className="font-semibold text-slate-800 dark:text-slate-100">
               Archivos de gestión
             </h2>
 
-            <p className="text-sm text-slate-500 mt-1">
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
               Agrega los que hagan falta —de OCM o del equipo—: los lotes de una
               misma base se juntan y cuentan como un solo conjunto de registros.
             </p>
@@ -231,7 +233,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
           {tip.files.length > 0 && (
             <button
               onClick={tip.clear}
-              className="text-sm font-medium text-slate-500 hover:text-slate-700 shrink-0"
+              className="text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
             >
               Limpiar
             </button>
@@ -239,13 +241,13 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
         </div>
 
         {/* De dónde salen: del marcador o del equipo. Se pueden mezclar */}
-        <div className="flex items-center gap-1 px-5 border-b border-slate-200">
+        <div className="flex items-center gap-1 px-5 border-b border-slate-200 dark:border-slate-800">
           <button
             onClick={() => setOrigin('ocm')}
             className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
               origin === 'ocm'
-                ? 'border-blue-700 text-blue-700'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
+                ? 'border-blue-700 text-blue-700 dark:text-blue-300'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
             }`}
           >
             Cargas de OCM
@@ -255,8 +257,8 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
             onClick={() => setOrigin('local')}
             className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
               origin === 'local'
-                ? 'border-blue-700 text-blue-700'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
+                ? 'border-blue-700 text-blue-700 dark:text-blue-300'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
             }`}
           >
             Mi equipo
@@ -286,15 +288,15 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
               onClick={() => inputRef.current?.click()}
               className={`border-2 border-dashed rounded-lg px-4 py-10 text-center cursor-pointer transition-colors ${
                 dragging
-                  ? 'border-blue-500 bg-blue-50'
-                  : 'border-slate-300 hover:border-slate-400 hover:bg-slate-50'
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40'
+                  : 'border-slate-300 dark:border-slate-700 hover:border-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60'
               }`}
             >
-              <p className="text-sm font-medium text-slate-700">
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
                 {tip.busy ? 'Leyendo los archivos…' : 'Arrastra aquí los Excel'}
               </p>
 
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 o haz clic para buscarlos · .xlsx, .xls, .csv, .txt
               </p>
             </div>
@@ -322,7 +324,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
           ))}
 
           {report && tip.readable.length > 1 && (
-            <p className="text-sm font-medium text-blue-700">
+            <p className="text-sm font-medium text-blue-700 dark:text-blue-300">
               🧾 {tip.readable.length} archivos leídos como uno solo:{' '}
               {report.registros.toLocaleString('es-CO')} registros y{' '}
               {report.sheet.headers.length} columnas.
@@ -333,11 +335,11 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
 
       {/* Qué columnas se están usando */}
       {report && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200">
-            <h2 className="font-semibold text-slate-800">Columnas</h2>
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+            <h2 className="font-semibold text-slate-800 dark:text-slate-100">Columnas</h2>
 
-            <p className="text-sm text-slate-500 mt-1">
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
               Se detectan solas. La de tipificaciones es la que se compara con
               el catálogo; la de valor es la que cuenta el resumen, igual que el
               campo que se arrastra a «Valores» en una tabla dinámica.
@@ -383,12 +385,16 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                 className="mt-0.5 w-4 h-4 accent-blue-700"
               />
 
-              <span className="text-sm text-slate-700">
+              <span className="text-sm text-slate-700 dark:text-slate-200">
                 Solo las tipificaciones en MAYÚSCULAS
-                <span className="block text-xs text-slate-500">
+                <span className="block text-xs text-slate-500 dark:text-slate-400">
                   Las que traen alguna minúscula, las vacías y las de «(en
                   blanco)» quedan fuera de la dinámica y de las cuentas. Siguen
                   en la hoja de registros.
+                  {tip.rules.lowercaseValues.length > 0 &&
+                    ` Se salva ${tip.rules.lowercaseValues
+                      .map((value) => `«${value}»`)
+                      .join(', ')}: viene en minúsculas y aun así cuenta.`}
                   {report.descartadas > 0 &&
                     ` Ahora mismo deja fuera ${report.descartadas.toLocaleString('es-CO')} filas.`}
                 </span>
@@ -398,17 +404,17 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
             {/* Qué valor marca «pasó agente», cuando no es el catálogo */}
             {tip.rules.agentValue !== null && (
               <div className="flex flex-wrap items-center gap-2">
-                <label className="text-sm text-slate-700 w-44 shrink-0">
+                <label className="text-sm text-slate-700 dark:text-slate-200 w-44 shrink-0">
                   Pasaron agente
                 </label>
 
                 <input
                   value={tip.rules.agentValue}
                   onChange={(event) => tip.setAgentValue(event.target.value)}
-                  className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-blue-500 w-64"
+                  className="border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-blue-500 w-64"
                 />
 
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   Las filas con ese valor exacto. {report.pasaronAgente.toLocaleString('es-CO')} coinciden.
                 </span>
               </div>
@@ -419,14 +425,19 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
 
       {/* Resultado: el número en pantalla y el documento */}
       {report && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200">
-            <h2 className="font-semibold text-slate-800">Interesados</h2>
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+            <h2 className="font-semibold text-slate-800 dark:text-slate-100">Interesados</h2>
 
-            <p className="text-sm text-slate-500 mt-1">
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+              {/* Las dos cuentas se explican sueltas: según el canal encajan
+                  una dentro de la otra o son grupos aparte */}
+              {tip.rules.interesadoSource === 'mayusculas'
+                ? 'Los interesados son todas las tipificaciones en MAYÚSCULAS, estén o no en el catálogo. '
+                : 'Los interesados son los registros cuya tipificación coincide con el catálogo. '}
               {tip.rules.agentValue === null
-                ? 'Los interesados son los registros cuya tipificación coincide con el catálogo. Pasaron agente todos los que quedaron tipificados en mayúsculas, sean del catálogo o no: esa tipificación la escribe el asesor al cerrar la llamada.'
-                : `Los interesados son los que coinciden con el catálogo; los que pasaron agente, los de «${tip.rules.agentValue}».`}
+                ? 'Pasaron agente todos los que quedaron tipificados, sean del catálogo o no: esa tipificación es el cierre del registro, así que los interesados son siempre una parte de ellos.'
+                : `Pasaron agente solo los de «${tip.rules.agentValue}». Esta cuenta y la de interesados son dos grupos aparte: ninguna está dentro de la otra, y no se restan.`}
             </p>
           </div>
 
@@ -449,8 +460,8 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
               />
             </div>
 
-            <div className="rounded-lg bg-slate-50 border border-slate-200 p-4 space-y-3">
-              <p className="text-sm text-slate-600">
+            <div className="rounded-lg bg-slate-50 dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <p className="text-sm text-slate-600 dark:text-slate-300">
                 El documento sale con dos hojas:{' '}
                 <span className="font-medium">Registros</span>, con todas las
                 filas de todos los archivos y las de los interesados en rojo, y{' '}
@@ -461,7 +472,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
-                <label className="text-sm text-slate-600">
+                <label className="text-sm text-slate-600 dark:text-slate-300">
                   Nombre del documento:
                 </label>
 
@@ -471,10 +482,10 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                   onChange={(event) =>
                     setName(event.target.value.trim() ? event.target.value : null)
                   }
-                  className="flex-1 min-w-56 border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                  className="flex-1 min-w-56 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
                 />
 
-                <span className="text-sm text-slate-500">.xlsx</span>
+                <span className="text-sm text-slate-500 dark:text-slate-400">.xlsx</span>
 
                 <button
                   onClick={() => void download()}
@@ -486,7 +497,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
               </div>
 
               {sugerido && (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   {sugerido.downloads === 0
                     ? `Primer corte de ${sugerido.label} de esta base: se propone el Lote 1.`
                     : `Van ${sugerido.downloads} ${
@@ -504,7 +515,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                           removeCorte(previous, sugerido.key),
                         )
                       }
-                      className="ml-2 font-medium text-blue-700 hover:underline"
+                      className="ml-2 font-medium text-blue-700 dark:text-blue-300 hover:underline"
                     >
                       Deshacer la última
                     </button>
@@ -516,7 +527,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                     onClick={() =>
                       setCortes((previous) => addCorte(previous, sugerido.key))
                     }
-                    className="ml-2 font-medium text-blue-700 hover:underline"
+                    className="ml-2 font-medium text-blue-700 dark:text-blue-300 hover:underline"
                     title="Para los cortes de este día que ya entregaste sin usar esta pantalla"
                   >
                     Ya entregué otro
@@ -525,7 +536,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                   {name !== null && (
                     <button
                       onClick={() => setName(null)}
-                      className="ml-2 font-medium text-blue-700 hover:underline"
+                      className="ml-2 font-medium text-blue-700 dark:text-blue-300 hover:underline"
                     >
                       Usar «{sugerido.name}»
                     </button>
@@ -534,7 +545,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
               )}
 
               {saveError && (
-                <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                <p className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg px-3 py-2">
                   {saveError}
                 </p>
               )}
@@ -545,11 +556,11 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
 
       {/* El resumen, tal como va a la segunda hoja */}
       {report && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200">
-            <h2 className="font-semibold text-slate-800">Resumen</h2>
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+            <h2 className="font-semibold text-slate-800 dark:text-slate-100">Resumen</h2>
 
-            <p className="text-sm text-slate-500 mt-1">
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
               Todas las tipificaciones, con las de los interesados en rojo. En
               el documento, la dinámica sale filtrada: solo las rojas y su
               total.
@@ -558,23 +569,23 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
 
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 border-b border-slate-200">
+              <thead className="bg-slate-50 dark:bg-[#0f172a] border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="text-left font-medium text-slate-600 px-5 py-2">
+                  <th className="text-left font-medium text-slate-600 dark:text-slate-300 px-5 py-2">
                     Tipificación
                   </th>
 
-                  <th className="text-right font-medium text-slate-600 px-3 py-2 whitespace-nowrap">
+                  <th className="text-right font-medium text-slate-600 dark:text-slate-300 px-3 py-2 whitespace-nowrap">
                     Cuenta de {report.valueLabel}
                   </th>
 
-                  <th className="text-right font-medium text-slate-600 px-5 py-2">
+                  <th className="text-right font-medium text-slate-600 dark:text-slate-300 px-5 py-2">
                     Registros
                   </th>
                 </tr>
               </thead>
 
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {report.summary.map((row) => {
                   // Los interesados van en rojo, igual que en el documento: la
                   // fila entera, así que la tipificación y su número también
@@ -584,14 +595,14 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                     <tr
                       key={row.key}
                       className={
-                        interesada ? 'bg-red-100 text-red-800 font-medium' : ''
+                        interesada ? 'bg-red-100 text-red-800 dark:text-red-200 font-medium' : ''
                       }
                     >
                       <td className="px-5 py-2">
                         {row.label}
 
                         {!row.inCatalog && !interesada && (
-                          <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                          <span className="ml-2 text-[10px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded px-1.5 py-0.5">
                             fuera del catálogo
                           </span>
                         )}
@@ -603,7 +614,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
 
                       <td
                         className={`px-5 py-2 text-right tabular-nums ${
-                          interesada ? '' : 'text-slate-500'
+                          interesada ? '' : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
                         {row.rows.toLocaleString('es-CO')}
@@ -613,7 +624,7 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                 })}
 
                 {report.sinTipificar > 0 && (
-                  <tr className="text-slate-400">
+                  <tr className="text-slate-400 dark:text-slate-500">
                     <td className="px-5 py-2">(sin tipificar)</td>
 
                     <td className="px-3 py-2 text-right tabular-nums">
@@ -627,8 +638,8 @@ function Tipificaciones({ darkMode }: TipificacionesProps) {
                 )}
               </tbody>
 
-              <tfoot className="border-t-2 border-slate-300">
-                <tr className="font-semibold text-slate-800">
+              <tfoot className="border-t-2 border-slate-300 dark:border-slate-700">
+                <tr className="font-semibold text-slate-800 dark:text-slate-100">
                   <td className="px-5 py-2">Total general</td>
 
                   <td className="px-3 py-2 text-right tabular-nums">
@@ -662,18 +673,18 @@ function Stat({
   return (
     <div
       className={`rounded-lg border px-4 py-3 ${
-        accent ? 'border-blue-200 bg-blue-50' : 'border-slate-200'
+        accent ? 'border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/40' : 'border-slate-200 dark:border-slate-800'
       }`}
     >
       <p
         className={`text-2xl font-bold tabular-nums ${
-          accent ? 'text-blue-700' : 'text-slate-800'
+          accent ? 'text-blue-700 dark:text-blue-300' : 'text-slate-800 dark:text-slate-100'
         }`}
       >
         {value.toLocaleString('es-CO')}
       </p>
 
-      <p className="text-xs text-slate-500 mt-0.5">{label}</p>
+      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{label}</p>
     </div>
   )
 }
@@ -702,12 +713,12 @@ function ColumnPicker({
 }: ColumnPickerProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <label className="text-sm text-slate-700 w-44 shrink-0">{label}</label>
+      <label className="text-sm text-slate-700 dark:text-slate-200 w-44 shrink-0">{label}</label>
 
       <select
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-blue-500 max-w-md"
+        className="border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-blue-500 max-w-md"
       >
         <option value={-1}>{emptyLabel}</option>
 
@@ -722,12 +733,12 @@ function ColumnPicker({
         ))}
       </select>
 
-      <span className="text-xs text-slate-500">{hint}</span>
+      <span className="text-xs text-slate-500 dark:text-slate-400">{hint}</span>
 
       {manual && (
         <button
           onClick={() => onChange(null)}
-          className="text-xs font-medium text-blue-700 hover:underline"
+          className="text-xs font-medium text-blue-700 dark:text-blue-300 hover:underline"
         >
           Volver a detectarla
         </button>
@@ -745,8 +756,8 @@ interface FileCardProps {
 function FileCard({ file, onRemove }: FileCardProps) {
   if (file.error) {
     return (
-      <div className="flex items-start justify-between gap-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
-        <p className="text-sm text-red-700">
+      <div className="flex items-start justify-between gap-4 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3">
+        <p className="text-sm text-red-700 dark:text-red-300">
           <span className="font-medium">{file.name}</span>: {file.error}
         </p>
 
@@ -761,22 +772,22 @@ function FileCard({ file, onRemove }: FileCardProps) {
   }
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-slate-200 px-4 py-2.5">
-      <span className="text-sm font-medium text-slate-800 truncate">
+    <div className="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-slate-800 px-4 py-2.5">
+      <span className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
         {file.name}
       </span>
 
       <span
         className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded ${
           file.origin === 'ocm'
-            ? 'bg-blue-100 text-blue-700'
-            : 'bg-slate-200 text-slate-600'
+            ? 'bg-blue-100 text-blue-700 dark:text-blue-300'
+            : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
         }`}
       >
         {file.origin === 'ocm' ? 'OCM' : 'Equipo'}
       </span>
 
-      <span className="text-xs text-slate-500 shrink-0">
+      <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
         {file.data.rows.length.toLocaleString('es-CO')} filas ·{' '}
         {file.data.headers.length} columnas
         {file.origin === 'ocm' ? '' : ` · hoja «${file.data.sheetName}»`}
@@ -784,7 +795,7 @@ function FileCard({ file, onRemove }: FileCardProps) {
 
       <button
         onClick={onRemove}
-        className="ml-auto text-xs text-slate-400 hover:text-red-600 shrink-0"
+        className="ml-auto text-xs text-slate-400 dark:text-slate-500 hover:text-red-600 shrink-0"
         title="Quitar"
       >
         ✕

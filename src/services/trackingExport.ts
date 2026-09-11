@@ -132,6 +132,85 @@ function totalFor(
   return matches.reduce((total, send) => total + (send.quantity ?? 0), 0)
 }
 
+/**
+ * Los envíos del más antiguo al más reciente, que es el orden de la hoja.
+ *
+ * La fecha es yyyy-mm-dd y la hora HH:mm:ss, así que ordenan como texto.
+ */
+export function orderedSends(sends: SendRecord[]): SendRecord[] {
+  return [...sends].sort((a, b) =>
+    a.date === b.date
+      ? a.time.localeCompare(b.time)
+      : a.date.localeCompare(b.date),
+  )
+}
+
+/** Un total del bloque de la derecha: cuánto salió por ese canal y grupo */
+export interface TrackingTotal {
+  label: string
+  /** null cuando no hubo envíos de ese canal y grupo */
+  total: number | null
+}
+
+/** El bloque de totales de la plantilla, el mismo que va en G3:J4 */
+export function trackingTotals(sends: SendRecord[]): TrackingTotal[] {
+  return SUMMARY.map((item) => ({
+    label: item.label,
+    total: totalFor(sends, item.channel, item.group),
+  }))
+}
+
+/** El valor de una columna tal como se lee en pantalla */
+function displayOf(column: TrackingColumn, send: SendRecord) {
+  const value = column.value(send)
+
+  if (value === null || value === '') return ''
+
+  if (column.kind === 'date') {
+    const [year, month, day] = String(value).split('-')
+
+    return `${day}/${month}/${year}`
+  }
+
+  if (typeof value === 'number') return value.toLocaleString('es-CO')
+
+  return String(value)
+}
+
+/** La hoja de seguimiento tal como se va a ver, sin pasar por Excel */
+export interface TrackingPreview {
+  columns: { key: TrackingColumnKey; label: string }[]
+  rows: { id: string; cells: string[] }[]
+  totals: TrackingTotal[]
+}
+
+/**
+ * Lo mismo que va a quedar en el Excel, listo para pintarlo en pantalla.
+ *
+ * Sale de las mismas columnas, el mismo orden y los mismos totales que
+ * `buildTrackingGrid`: lo que se ve en el panel es lo que trae el archivo.
+ */
+export function trackingPreview(
+  sends: SendRecord[],
+  selected: TrackingColumnKey[],
+): TrackingPreview {
+  const columns = trackingColumns.filter((column) =>
+    selected.includes(column.key),
+  )
+
+  return {
+    columns: columns.map((column) => ({
+      key: column.key,
+      label: column.label,
+    })),
+    rows: orderedSends(sends).map((send) => ({
+      id: send.id,
+      cells: columns.map((column) => displayOf(column, send)),
+    })),
+    totals: trackingTotals(sends),
+  }
+}
+
 /** La celda de un envío, ya convertida a lo que Excel espera */
 function cellOf(column: TrackingColumn, send: SendRecord): Cell {
   const value = column.value(send)
@@ -165,12 +244,7 @@ export function buildTrackingGrid(
     selected.includes(column.key),
   )
 
-  // La fecha es yyyy-mm-dd y la hora HH:mm:ss, así que ordenan como texto
-  const ordered = [...sends].sort((a, b) =>
-    a.date === b.date
-      ? a.time.localeCompare(b.time)
-      : a.date.localeCompare(b.date),
-  )
+  const ordered = orderedSends(sends)
 
   // El bloque de totales va en la columna G, salvo que las columnas elegidas
   // lleguen hasta allá: entonces se corre para dejar una columna de por medio
@@ -199,7 +273,7 @@ export function buildTrackingGrid(
     }
   }
 
-  SUMMARY.forEach((item, index) => {
+  trackingTotals(ordered).forEach((item, index) => {
     const column = summaryStart + index
 
     grid[SUMMARY_LABEL_ROW][column] = {
@@ -207,10 +281,7 @@ export function buildTrackingGrid(
       style: STYLE.summaryHeader,
     }
 
-    grid[SUMMARY_VALUE_ROW][column] = {
-      value: totalFor(ordered, item.channel, item.group),
-      style: STYLE.text,
-    }
+    grid[SUMMARY_VALUE_ROW][column] = { value: item.total, style: STYLE.text }
   })
 
   const widths: (number | undefined)[] = []

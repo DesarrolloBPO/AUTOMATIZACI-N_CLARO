@@ -189,6 +189,60 @@ export async function readPhonesOf(buffer: ArrayBuffer): Promise<string[]> {
   return readPhones(await parseWorkbook(buffer))
 }
 
+/**
+ * Qué parte de las filas tiene que traer una columna para contar como columna
+ * de teléfonos.
+ *
+ * Las bases de Recuperaciones traen tres —`number1` en todas las filas,
+ * `number2` en un 43 % y `number3` en un 8 %—, y las tres son teléfonos del
+ * mismo cliente. Pero también hay celulares sueltos escritos dentro de `NOTAS`
+ * o de `DIRECCION`, que salen en un 1 o 2 % de las filas y no son una columna
+ * de teléfonos. El 5 % parte las dos cosas.
+ */
+const MINIMO_DE_TELEFONOS = 0.05
+
+/**
+ * **Todos** los celulares de una base, de todas sus columnas de teléfono.
+ *
+ * Es lo que hace falta para cruzar contra los chats de Wasapi: al cliente se le
+ * escribe a los números que la base trae de él, y si contesta por el segundo,
+ * ese chat es de la campaña igual. `readPhones` se queda con una sola columna
+ * porque para lo suyo —emparejar el archivo con el envío de la plataforma— con
+ * esa sobra.
+ *
+ * Si ninguna columna llega al mínimo se devuelve la mejor que haya: un archivo
+ * corto o raro tiene que poder cruzarse igual, aunque sea por una sola columna.
+ */
+export function readAllPhones(data: SheetData): string[] {
+  const columnas = Math.max(
+    data.headers.length,
+    ...data.rows.map((row) => row.length),
+    0,
+  )
+
+  const phones = new Set<string>()
+  let mejor: string[] = []
+
+  for (let index = 0; index < columnas; index += 1) {
+    const validos = data.rows
+      .map((row) => normalizePhone(row[index]))
+      .filter((phone): phone is string => phone !== null)
+
+    if (validos.length > mejor.length) mejor = validos
+
+    if (validos.length >= data.rows.length * MINIMO_DE_TELEFONOS) {
+      for (const phone of validos) phones.add(phone)
+    }
+  }
+
+  return phones.size > 0 ? [...phones] : [...new Set(mejor)]
+}
+
+/** Todos los celulares de un archivo ya bajado */
+export async function readAllPhonesOf(buffer: ArrayBuffer): Promise<string[]> {
+  return readAllPhones(await parseWorkbook(buffer))
+}
+
 /** Serializa filas como archivo xlsx, conservando el encabezado original */
 export async function toXlsxBlob(
   data: SheetData,

@@ -27,6 +27,8 @@ interface FolderMenuProps {
    * lado; si no llega, sencillamente no sale en el menú.
    */
   basePlanaUrl?: string | null
+  /** El consolidado de «Activos OT», que va aparte por lo mismo */
+  activosOtUrl?: string | null
 }
 
 /**
@@ -36,7 +38,7 @@ interface FolderMenuProps {
  * mismo que usa la tabla de envíos: si una carpeta cambia de nombre allá, este
  * menú cambia solo.
  */
-function FolderMenu({ darkMode, basePlanaUrl }: FolderMenuProps) {
+function FolderMenu({ darkMode, basePlanaUrl, activosOtUrl }: FolderMenuProps) {
   const [open, setOpen] = useState(false)
 
   const caja = useRef<HTMLDivElement>(null)
@@ -115,6 +117,8 @@ function FolderMenu({ darkMode, basePlanaUrl }: FolderMenuProps) {
           {opcion(BASE_FOLDER_URL, 'Base Enviada a Operación', 'raiz')}
 
           {basePlanaUrl && opcion(basePlanaUrl, 'Base Plana', 'base-plana')}
+
+          {activosOtUrl && opcion(activosOtUrl, 'Activos OT', 'activos-ot')}
 
           {folderGroups.map((group) => (
             <div key={group} className={`border-t ${linea}`}>

@@ -143,18 +143,37 @@ export function hasLowercase(value: unknown) {
 }
 
 /**
- * Las reglas cambian según el canal: no es la misma tabla la de Voice que la
- * de Blaster, aunque el proceso sea el mismo.
+ * Las reglas de cada canal.
+ *
+ * Blaster va partido en dos porque los dos grupos no cambiaron a la vez:
+ *
+ * - **Recu** ya cambió. Trae la tipificación del asesor en «endresultdesc»:
+ *   interesado es toda la que venga en MAYÚSCULAS, y pasó agente solo el
+ *   «Normal clearing».
+ * - **Out** sigue como siempre, sin tipificación de asesor: la columna trae el
+ *   desenlace de la llamada, el interesado es el «FUNC_SKILL» y el que pasó
+ *   agente, el «NORMAL CLEARING».
+ *
+ * El día que Out cambie se copian las reglas de Recu y se borra la diferencia.
  */
 export interface ChannelRules {
-  id: 'voice' | 'blaster'
+  id: 'voice' | 'blaster-recu' | 'blaster-out'
+  /** Cómo se llama en el selector de la pantalla */
   label: string
+  /**
+   * El canal a secas, sin el grupo.
+   *
+   * Es lo que entra en el nombre del documento cuando el nombre del archivo no
+   * dice el canal: ahí el grupo lo pone `grupoDe`, así que meter «Blaster
+   * Recu» dejaría un «Blaster Recu Recu».
+   */
+  canal: string
   /** Nombres con los que puede venir la columna que clasifica cada registro */
   headers: string[]
   /**
    * Si se descartan los valores que traigan minúsculas.
    *
-   * En Voice el reporte mezcla las tipificaciones oficiales, que van todas en
+   * El reporte mezcla las tipificaciones oficiales, que van todas en
    * mayúsculas, con textos sueltos en minúscula que no son tipificaciones. Es
    * el filtro que hoy se pone a mano sobre la dinámica.
    *
@@ -167,23 +186,54 @@ export interface ChannelRules {
    * Valor que marca «pasó agente».
    *
    * Con null pasa agente **todo lo que quedó tipificado**, esté o no en el
-   * catálogo. En Voice eso es todo lo que viene en mayúsculas: esa
-   * tipificación la escribe el asesor al cerrar la llamada, así que la fila
-   * pasó por un agente aunque no sea de las que interesan.
+   * catálogo: todo lo que viene en mayúsculas. Esa tipificación la escribe el
+   * asesor al cerrar la llamada, así que la fila pasó por un agente aunque no
+   * sea de las que interesan. Así van Voice y Blaster Out.
+   *
+   * Con un valor, pasa agente solo ese: en Blaster Recu es el «Normal
+   * clearing» y nada más. Ojo con que entonces «pasó agente» e «interesado»
+   * dejan de encajar uno dentro del otro —son dos cuentas de filas distintas—,
+   * y no tiene sentido restarlas ni esperar que una sea menor que la otra.
    */
   agentValue: string | null
   /**
    * Valores que por sí solos hacen interesada a una fila, además de los del
    * catálogo.
    *
-   * En Voice el interesado es el duplicado contra el catálogo: el asesor cerró
-   * el registro con una tipificación de la lista. En Blaster no hay
-   * tipificación —el reporte trae el desenlace de la llamada: «No Contesta»,
-   * «Ocupado», «Normal Clearing»—, y el interesado es el que la marcadora
-   * derivó a un skill, que sale como **FUNC_SKILL**. Sin esto, en Blaster el
-   * catálogo no encaja con nada y no se marca ninguna fila.
+   * Es para el canal que marca al interesado con un valor suelto que el
+   * catálogo no lista. Hoy lo usa Blaster Out, donde no hay tipificación de
+   * asesor: la marcadora deriva a un skill y eso sale como **FUNC_SKILL**. Sin
+   * esto el catálogo no encajaría con nada y no se marcaría ninguna fila.
+   *
+   * En Voice va vacío —el interesado es el duplicado contra el catálogo— y en
+   * Blaster Recu también, porque allí manda `interesadoSource`.
    */
   interesadoValues: string[]
+  /**
+   * Valores que son tipificación aunque traigan minúsculas.
+   *
+   * La excepción al filtro de mayúsculas: lo que el reporte escribe con
+   * minúsculas pero sí es un cierre. Hoy es el «Normal clearing» de Blaster,
+   * que cuenta como que pasó agente igual que las de mayúsculas. Sin esta
+   * lista el filtro se lo llevaría por delante y esas filas no contarían en
+   * ninguna parte.
+   *
+   * No los hace interesados: para eso siguen teniendo que estar en el
+   * catálogo.
+   */
+  lowercaseValues: string[]
+  /**
+   * De dónde sale el interesado.
+   *
+   * - `catalogo`: el duplicado contra la lista de `catalogo.xlsx`, más lo que
+   *   el canal traiga en `interesadoValues`. Es como se sacó siempre: Voice
+   *   por el catálogo, Blaster Out por su «FUNC_SKILL».
+   * - `mayusculas`: toda tipificación en mayúsculas es interesado, esté o no
+   *   en el catálogo. Es lo que hace hoy Blaster Recu. Ojo con lo que salva
+   *   `lowercaseValues`: el «Normal clearing» pasó agente, pero por venir en
+   *   minúsculas **no** es interesado.
+   */
+  interesadoSource: 'catalogo' | 'mayusculas'
   /** Qué se explica en pantalla sobre este canal */
   hint: string
 }
@@ -192,10 +242,13 @@ export const CHANNELS: ChannelRules[] = [
   {
     id: 'voice',
     label: 'Voice',
+    canal: 'Voice',
     headers: ['ENDRESULTDESC', 'ENDESULTDESC', 'TIPIFICACION', 'RESULTADO'],
     onlyUppercase: true,
     agentValue: null,
     interesadoValues: [],
+    lowercaseValues: [],
+    interesadoSource: 'catalogo',
     hint:
       'Las tipificaciones salen de «endresultdesc». Los interesados son los ' +
       'duplicados contra el catálogo, y van en rojo. Solo cuentan las que van ' +
@@ -205,16 +258,42 @@ export const CHANNELS: ChannelRules[] = [
       'agente, sean o no del catálogo.',
   },
   {
-    id: 'blaster',
-    label: 'Blaster',
+    id: 'blaster-recu',
+    label: 'Blaster Recu',
+    canal: 'Blaster',
+    headers: ['ENDRESULTDESC', 'ENDESULTDESC', 'TIPIFICACION', 'RESULTADO'],
+    onlyUppercase: true,
+    agentValue: 'Normal clearing',
+    interesadoValues: [],
+    lowercaseValues: ['Normal clearing'],
+    interesadoSource: 'mayusculas',
+    hint:
+      'Recu ya hizo el cambio, y aquí las dos cuentas son cosas distintas: ' +
+      'pasó agente **solo** el «Normal clearing», e interesado es toda ' +
+      'tipificación en MAYÚSCULAS de «endresultdesc», esté o no en el ' +
+      'catálogo. Por eso los interesados aquí no son una parte de los que ' +
+      'pasaron agente: son dos grupos aparte. Lo demás en minúsculas, lo ' +
+      'vacío y el «(en blanco)» quedan fuera.',
+  },
+  {
+    id: 'blaster-out',
+    label: 'Blaster Out',
+    canal: 'Blaster',
     headers: ['FUNCSKILL', 'ENDRESULTDESC', 'ENDESULTDESC'],
+    // Aquí no hay tipificación de asesor: la columna trae el desenlace de la
+    // llamada —«No Contesta», «Ocupado», «Normal Clearing»— con las
+    // mayúsculas mezcladas. Filtrar por mayúsculas se llevaría media base
     onlyUppercase: false,
     agentValue: 'NORMAL CLEARING',
     interesadoValues: ['FUNC_SKILL'],
+    lowercaseValues: [],
+    interesadoSource: 'catalogo',
     hint:
-      'Los interesados son los de «FUNC_SKILL» —los que la marcadora derivó ' +
-      'a un skill—, y van en rojo. Los que pasaron agente son los de «normal ' +
-      'clearing».',
+      'Out no ha cambiado y sigue como siempre: el interesado es el de ' +
+      '«FUNC_SKILL» —el que la marcadora derivó a un skill—, que va en rojo, ' +
+      'y pasó agente el de «NORMAL CLEARING». Aquí el catálogo no encaja con ' +
+      'nada y no hay filtro de mayúsculas: la columna trae el desenlace de la ' +
+      'llamada, no la tipificación del asesor.',
   },
 ]
 
@@ -293,9 +372,9 @@ export function scoreColumns(
 /**
  * La columna de tipificaciones.
  *
- * Primero por nombre: si el canal espera una `endresultdesc` o una
- * `func_skill` y está, es esa, aunque ese día ninguno de sus valores esté en
- * el catálogo. Si no, la que más filas tenga dentro del catálogo.
+ * Primero por nombre: si el canal espera una `endresultdesc` y está, es esa,
+ * aunque ese día ninguno de sus valores esté en el catálogo. Si no, la que
+ * más filas tenga dentro del catálogo.
  *
  * Se exige que al menos una parte encaje: un archivo cuyo mejor puntaje sea
  * casi cero no trae tipificaciones, y es mejor decirlo que elegir al azar.

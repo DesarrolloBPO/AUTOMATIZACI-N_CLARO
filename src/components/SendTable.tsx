@@ -72,9 +72,9 @@ function compare(a: SendRecord, b: SendRecord, key: SortKey) {
 /** Color de la etiqueta de cada canal */
 const channelBadges: Record<Channel, string> = {
   Voice: 'bg-purple-100 text-purple-700',
-  SMS: 'bg-blue-100 text-blue-700',
+  SMS: 'bg-blue-100 text-blue-700 dark:text-blue-300',
   Blaster: 'bg-orange-100 text-orange-700',
-  WhatsApp: 'bg-green-100 text-green-700',
+  WhatsApp: 'bg-green-100 text-green-700 dark:text-green-300',
 }
 
 interface CampaignCellProps {
@@ -103,7 +103,7 @@ function CampaignCell({ value, onCommit }: CampaignCellProps) {
         if (event.key === 'Escape') setDraft(value)
       }}
       placeholder="Sin campaña"
-      className="w-40 bg-transparent border border-transparent hover:border-slate-300 focus:border-blue-500 rounded px-2 py-1 text-sm text-slate-700 outline-none transition-colors"
+      className="w-40 bg-transparent border border-transparent hover:border-slate-300 dark:hover:border-slate-600 focus:border-blue-500 rounded px-2 py-1 text-sm text-slate-700 dark:text-slate-200 outline-none transition-colors"
     />
   )
 }
@@ -143,7 +143,7 @@ function SendTable({
   panel,
 }: SendTableProps) {
   const actionClass =
-    'px-2 py-1 text-xs font-medium rounded border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed'
+    'px-2 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed'
 
   /**
    * El encabezado va pegado arriba mientras se recorre la lista.
@@ -151,7 +151,7 @@ function SendTable({
    * debajo al hacer scroll.
    */
   const thClass =
-    'sticky top-0 z-10 bg-slate-50 px-5 py-3 text-sm font-medium text-slate-500'
+    'sticky top-0 z-10 bg-slate-50 dark:bg-[#0f172a] px-5 py-3 text-sm font-medium text-slate-500 dark:text-slate-400'
 
   /**
    * Criterios de orden, en el orden en que se marcaron: el primero manda y los
@@ -195,14 +195,14 @@ function SendTable({
     // Sin overflow-hidden: los desplegables del encabezado y de los filtros se
     // salen de la tarjeta y quedarían cortados. Las esquinas de abajo las
     // redondea el contenedor del scroll.
-    <div className="bg-white border border-slate-200 rounded-xl">
-      <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-start justify-between gap-3">
+    <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl">
+      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-semibold text-slate-800">
+          <h2 className="font-semibold text-slate-800 dark:text-slate-100">
             {title}
           </h2>
 
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             {subtitle ?? `${sends.length} registros encontrados`}
           </p>
         </div>
@@ -212,7 +212,7 @@ function SendTable({
             <button
               onClick={() => setSorts([])}
               title="Volver al orden original"
-              className="px-3 py-2 text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+              className="px-3 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               Quitar orden ({sorts.length})
             </button>
@@ -253,13 +253,13 @@ function SendTable({
                               }. Clic para cambiar o quitar`
                             : `Ordenar por ${label.toLowerCase()}; se suma a las columnas ya ordenadas`
                         }
-                        className={`inline-flex items-center gap-1 hover:text-slate-700 ${
-                          active ? 'text-slate-800' : ''
+                        className={`inline-flex items-center gap-1 hover:text-slate-700 dark:hover:text-slate-200 ${
+                          active ? 'text-slate-800 dark:text-slate-100' : ''
                         }`}
                       >
                         {label}
 
-                        <span className="text-xs text-slate-400">
+                        <span className="text-xs text-slate-400 dark:text-slate-500">
                           {active
                             ? active.direction === 'asc'
                               ? '▲'
@@ -269,7 +269,7 @@ function SendTable({
 
                         {/* El número solo hace falta si hay varias columnas */}
                         {active && sorts.length > 1 && (
-                          <span className="text-[10px] font-semibold text-blue-700">
+                          <span className="text-[10px] font-semibold text-blue-700 dark:text-blue-300">
                             {position + 1}
                           </span>
                         )}
@@ -291,7 +291,7 @@ function SendTable({
               return (
                 <tr
                   key={send.id}
-                  className="border-t border-slate-100 hover:bg-slate-50"
+                  className="border-t border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                 >
                   <td className="px-5 py-4">
                     <input
@@ -308,7 +308,7 @@ function SendTable({
                     />
                   </td>
 
-                  <td className="px-5 py-4 text-sm text-slate-700 whitespace-nowrap">
+                  <td className="px-5 py-4 text-sm text-slate-700 dark:text-slate-200 whitespace-nowrap">
                     {send.date}
                   </td>
 
@@ -320,7 +320,7 @@ function SendTable({
                     </span>
                   </td>
 
-                  <td className="px-5 py-4 text-sm text-slate-700 whitespace-nowrap">
+                  <td className="px-5 py-4 text-sm text-slate-700 dark:text-slate-200 whitespace-nowrap">
                     {send.time}
 
                     {/* De arranque: no se pudo saber cuándo salió el último */}
@@ -331,7 +331,7 @@ function SendTable({
                           'último mensaje: RealBot no la guarda y tampoco se ' +
                           'pudo reconstruir de sus conversaciones.'
                         }
-                        className="ml-1.5 text-xs text-amber-600"
+                        className="ml-1.5 text-xs text-amber-600 dark:text-amber-400"
                       >
                         aprox.
                       </span>
@@ -345,14 +345,14 @@ function SendTable({
                           'las conversaciones de RealBot. El dato viene al ' +
                           'minuto, así que los segundos van en 00.'
                         }
-                        className="ml-1.5 text-xs text-slate-400"
+                        className="ml-1.5 text-xs text-slate-400 dark:text-slate-500"
                       >
                         al min.
                       </span>
                     )}
                   </td>
 
-                  <td className="px-5 py-4 text-sm text-slate-700">
+                  <td className="px-5 py-4 text-sm text-slate-700 dark:text-slate-200">
                     {send.group}
                   </td>
 
@@ -370,18 +370,18 @@ function SendTable({
                         target="_blank"
                         rel="noreferrer"
                         title={send.fileName}
-                        className="block truncate text-blue-700 hover:underline"
+                        className="block truncate text-blue-700 dark:text-blue-300 hover:underline"
                       >
                         {send.fileName}
                       </a>
                     ) : (
-                      <span className="text-slate-400">—</span>
+                      <span className="text-slate-400 dark:text-slate-500">—</span>
                     )}
                   </td>
 
-                  <td className="px-5 py-4 text-sm font-semibold text-slate-800 text-right whitespace-nowrap">
+                  <td className="px-5 py-4 text-sm font-semibold text-slate-800 dark:text-slate-100 text-right whitespace-nowrap">
                     {send.quantity === null || send.quantity === undefined ? (
-                      <span className="text-slate-400 font-normal">—</span>
+                      <span className="text-slate-400 dark:text-slate-500 font-normal">—</span>
                     ) : (
                       send.quantity.toLocaleString('es-CO')
                     )}
@@ -390,7 +390,7 @@ function SendTable({
                     {Boolean(send.errorCount) && (
                       <span
                         title={failedTitle(send)}
-                        className="block text-xs font-medium text-red-600"
+                        className="block text-xs font-medium text-red-600 dark:text-red-400"
                       >
                         {send.errorCount?.toLocaleString('es-CO')} con error
                       </span>
@@ -400,7 +400,7 @@ function SendTable({
                   <td className="px-5 py-4">
                     <div className="flex items-center justify-end gap-1.5">
                       {isBusy && (
-                        <span className="text-xs text-slate-500">
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
                           Procesando…
                         </span>
                       )}
@@ -424,7 +424,7 @@ function SendTable({
                         title="Descargar como CSV UTF-8, un campo por columna en Excel"
                         className={`${actionClass} ${
                           send.channel === 'WhatsApp' && hasFile
-                            ? 'border-green-300 text-green-700 hover:bg-green-50'
+                            ? 'border-green-300 text-green-700 dark:text-green-300 hover:bg-green-50'
                             : ''
                         }`}
                       >
@@ -449,7 +449,7 @@ function SendTable({
               <tr>
                 <td
                   colSpan={9}
-                  className="px-5 py-10 text-center text-slate-500"
+                  className="px-5 py-10 text-center text-slate-500 dark:text-slate-400"
                 >
                   {emptyMessage}
                 </td>

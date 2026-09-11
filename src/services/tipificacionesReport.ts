@@ -12,7 +12,9 @@
  *   «Resumen»   — la tabla dinámica: la tipificación en las filas y en los
  *                 valores la cuenta de CVAON (o de NUMERO1 si no hay CVAON).
  *
- * La dinámica sale **filtrada a los interesados**, que son los que van en rojo:
+ * La dinámica sale **filtrada a los interesados**, que son los que van en rojo
+ * —el duplicado contra el catálogo, o todas las de mayúsculas en los canales
+ * que ya cambiaron—:
  * se ven solo esas filas y el total de ellas. Las demás tipificaciones siguen
  * en el desplegable del filtro, desmarcadas, y en la hoja «Registros» siguen
  * estando todas las filas. Ver `ocultasLabels()`.
@@ -65,20 +67,21 @@ export interface Report {
   /** Filas de todos los archivos juntos */
   registros: number
   /**
-   * Los interesados, que son los que van en rojo: en Voice las filas
-   * duplicadas contra el catálogo, en Blaster las de «FUNC_SKILL».
+   * Los interesados, que son los que van en rojo: las filas duplicadas contra
+   * el catálogo, o todas las de mayúsculas si el canal es de los que ya
+   * cambiaron. Lo dice `interesadoSource` del canal.
    */
   interesados: number
   /**
    * Filas que pasaron por un agente.
    *
-   * En Voice son **todas las que vienen en mayúsculas**: la tipificación en
-   * mayúsculas es la que escribe el asesor al cerrar la llamada, esté o no en
-   * el catálogo de interesados. Lo que trae minúsculas no lo escribió un
-   * agente y ya quedó descartado antes de llegar aquí.
+   * Son **todas las que vienen en mayúsculas**: la tipificación en mayúsculas
+   * es la que escribe el asesor al cerrar la llamada, esté o no en el catálogo
+   * de interesados. Lo que trae minúsculas no lo escribió un agente y ya quedó
+   * descartado antes de llegar aquí.
    *
-   * En Blaster son solo las de «normal clearing», que es el desenlace que
-   * reporta la marcadora cuando la llamada sí llegó a un asesor.
+   * Si un canal define `agentValue`, en cambio, pasan agente solo las filas con
+   * ese valor.
    */
   pasaronAgente: number
   /** Filas tipificadas con algo que el catálogo no lista */
@@ -90,7 +93,7 @@ export interface Report {
   /**
    * Filas que el canal deja fuera por no ser tipificaciones: las que traen
    * minúsculas, las vacías y las de «(en blanco)». Solo en los canales que
-   * piden mayúsculas, o sea Voice.
+   * piden mayúsculas.
    */
   descartadas: number
   /**
@@ -101,9 +104,11 @@ export interface Report {
    */
   ocultas: Set<string>
   /**
-   * Las claves que hacen interesada a una fila, para saber qué va en rojo: las
-   * del catálogo y, si el canal las tiene, las suyas propias («FUNC_SKILL» en
-   * Blaster).
+   * Las claves que hacen interesada a una fila, para saber qué va en rojo.
+   *
+   * Con `catalogo` son las de la lista más las que el canal tenga propias, se
+   * hayan visto o no en el archivo. Con `mayusculas` son las que el archivo
+   * trajo de verdad: no hay lista de la que sacarlas.
    */
   interesadosKeys: Set<string>
   /** El total de la dinámica, incluyendo las filas sin tipificar */
@@ -140,8 +145,8 @@ export function buildReport(
   const valueColumn = choice.value ?? findValueColumn(sheet.headers)
 
   // Interesado es lo que coincide con el catálogo y, además, lo que el canal
-  // marque por sí solo: en Blaster el reporte no trae tipificaciones sino el
-  // desenlace de la llamada, y el interesado es el «FUNC_SKILL»
+  // marque por sí solo, para el caso de que un reporte no traiga tipificaciones
+  // sino otra cosa (así era Blaster con el «FUNC_SKILL»)
   const known = new Set([
     ...catalog.map((entry) => entry.key),
     ...rules.interesadoValues.map(normalize),
@@ -149,7 +154,16 @@ export function buildReport(
 
   const agentKey = rules.agentValue ? normalize(rules.agentValue) : null
 
+  // Lo que el canal salva del filtro de mayúsculas: el «Normal clearing» de
+  // Blaster y lo que se le parezca
+  const permitidas = new Set(rules.lowercaseValues.map(normalize))
+
   const interesadasRows = new Set<number>()
+
+  // Las tipificaciones que resultaron ser de interesados. En `mayusculas` no se
+  // saben de antemano —dependen de lo que traiga el archivo— así que se van
+  // juntando aquí para pintarlas de rojo y dejarlas marcadas en la dinámica
+  const vistasInteresadas = new Set<string>()
 
   let interesados = 0
   let pasaronAgente = 0
@@ -177,8 +191,12 @@ export function buildReport(
     if (rules.onlyUppercase) {
       const vacia = !key
       const enBlanco = key === normalize(BLANK_LABEL)
+      // La excepción del canal: viene con minúsculas y aun así es un cierre,
+      // así que cuenta como que pasó agente. Interesado solo si está en el
+      // catálogo, como todas las demás
+      const permitida = permitidas.has(key)
 
-      if (vacia || enBlanco || hasLowercase(tipificacion)) {
+      if (vacia || enBlanco || (hasLowercase(tipificacion) && !permitida)) {
         descartadas += 1
         // El vacío no tiene texto que desmarcar en el filtro: se señala con la
         // cadena vacía, que es como lo entiende la dinámica
@@ -204,11 +222,22 @@ export function buildReport(
     // interesado, no quién habló con un agente
     if (!agentKey || key === agentKey) pasaronAgente += 1
 
-    if (known.has(key)) {
+    const enCatalogo = known.has(key)
+
+    if (!enCatalogo) fueraDeCatalogo += 1
+
+    // En Blaster Recu el interesado ya no es el duplicado contra el catálogo:
+    // es toda tipificación en mayúsculas. Lo único que llega hasta aquí con
+    // minúsculas es lo que salvó `permitidas` —el «Normal clearing»—, que pasó
+    // agente pero no es interesado
+    const interesada =
+      enCatalogo ||
+      (rules.interesadoSource === 'mayusculas' && !hasLowercase(tipificacion))
+
+    if (interesada) {
       interesados += 1
       interesadasRows.add(index)
-    } else {
-      fueraDeCatalogo += 1
+      vistasInteresadas.add(key)
     }
   })
 
@@ -232,7 +261,8 @@ export function buildReport(
     sinTipificarCount,
     descartadas,
     ocultas,
-    interesadosKeys: known,
+    interesadosKeys:
+      rules.interesadoSource === 'mayusculas' ? vistasInteresadas : known,
     cantidad:
       summary.reduce((sum, row) => sum + row.count, 0) + sinTipificarCount,
   }
@@ -291,9 +321,8 @@ function resumenSheet(
       ]
 
   /**
-   * Solo los interesados, que son los que van en rojo: en Voice las
-   * tipificaciones duplicadas contra el catálogo, en Blaster las de
-   * «FUNC_SKILL».
+   * Solo los interesados, que son los que van en rojo: las tipificaciones
+   * duplicadas contra el catálogo.
    *
    * La dinámica abre con el filtro puesto en ellos —lo demás queda desmarcado,
    * ver `ocultasLabels()`—, así que la hoja tiene que pintar lo mismo: si
